@@ -1,18 +1,6 @@
 <script lang="ts">
   import type { MonitorTarget } from "$lib/types";
-  import {
-    Activity,
-    Plus,
-    X,
-    Play,
-    Pause,
-    Clock,
-    RotateCw,
-    Shield,
-    Globe,
-    BellRing,
-    Trash2,
-  } from "lucide-svelte";
+  import { Activity, Plus, X } from "lucide-svelte";
 
   let {
     monitors = [],

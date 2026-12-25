@@ -9,10 +9,12 @@
   } from "$lib/types";
   import FindingCard from "./FindingCard.svelte";
   import {
+    AlertOctagon,
     Check,
     CheckCircle2,
     Database,
     FileDown,
+    Loader2,
     Search,
     ShieldAlert,
     Sliders,
@@ -24,8 +26,11 @@
     targetUrl = $bindable(""),
     report = null,
     isScanning = false,
+    scanError = null,
     scanOptions = $bindable(),
     onScan,
+    onDismissError,
+    onRetryScan,
     onOpenExecutiveReport,
     onOpenExport,
     onOpenSettings,
@@ -34,8 +39,11 @@
     targetUrl: string;
     report: ScanReport | null;
     isScanning: boolean;
+    scanError?: string | null;
     scanOptions: ScanOptions;
     onScan: (url?: string) => void;
+    onDismissError?: () => void;
+    onRetryScan?: () => void;
     onOpenExecutiveReport?: () => void;
     onOpenExport?: () => void;
     onOpenSettings?: () => void;
@@ -119,6 +127,14 @@
     selectedSeverity = selectedSeverity === severity ? "all" : severity;
   }
 
+  function focusTargetInput() {
+    const input = document.getElementById("target-url-input") as HTMLInputElement | null;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+
   async function copyCurlCommand() {
     if (!targetUrl) return;
     const cmd = `curl -I -s -L "${targetUrl}"`;
@@ -153,6 +169,9 @@
             type="text"
             placeholder="Enter target URL or IP..."
             bind:value={targetUrl}
+            oninput={() => {
+              if (scanError) onDismissError?.();
+            }}
             onkeydown={(e) => {
               if (e.key === "Enter") onScan();
             }}
@@ -342,6 +361,103 @@
       {/if}
     </div>
   </section>
+
+  <!-- INLINE ACTIVE SCAN PROGRESS PANEL -->
+  {#if isScanning}
+    <section
+      aria-live="polite"
+      class="bg-surface-container-low border border-surface-container-high rounded-lg p-4 sm:p-5 flex flex-col gap-3.5 shadow-xs animate-fade-in font-mono"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div
+            class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-primary shrink-0"
+          >
+            <Loader2 class="w-4 h-4 animate-spin" />
+          </div>
+          <div class="min-w-0">
+            <div
+              class="flex items-center gap-2 text-[10px] uppercase font-bold tracking-wider text-primary"
+            >
+              <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
+              <span>Running Multi-Threaded Security Audit</span>
+            </div>
+            <p class="text-xs text-on-surface truncate mt-0.5">
+              Auditing Target Surface: <span class="text-secondary font-semibold">{targetUrl}</span>
+            </p>
+          </div>
+        </div>
+        <span
+          class="px-2.5 py-1 rounded bg-surface-container-lowest border border-surface-container-high text-[10px] uppercase tracking-wider text-outline shrink-0"
+        >
+          Live Pipeline
+        </span>
+      </div>
+
+      <div
+        class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] pt-3 border-t border-surface-container-high/60 text-on-surface-variant"
+      >
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">HTTP HEADERS</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">PORT DISCOVERY</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">DOH ANTI-SPOOF</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">SCA CVE HEURISTICS</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- INLINE SCAN ERROR BANNER -->
+  {:else if scanError}
+    <section
+      role="alert"
+      class="p-3.5 sm:p-4 bg-surface-container-low border border-error/40 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs text-error font-mono animate-fade-in"
+    >
+      <div class="flex items-start gap-2.5 min-w-0 flex-1">
+        <AlertOctagon class="w-4 h-4 text-error shrink-0 mt-0.5" />
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-error">
+            Audit Execution Failed
+          </div>
+          <p class="text-xs text-on-surface-variant break-words leading-relaxed">
+            {scanError}
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap shrink-0">
+        <button
+          type="button"
+          onclick={() => (onRetryScan ? onRetryScan() : onScan())}
+          class="px-2.5 py-1 bg-error text-surface-container-lowest font-bold rounded cursor-pointer uppercase text-[10px] hover:opacity-90 transition-opacity"
+        >
+          Retry Audit
+        </button>
+        <button
+          type="button"
+          onclick={focusTargetInput}
+          class="px-2.5 py-1 bg-surface-container-lowest border border-surface-container-high text-on-surface hover:bg-surface-container font-bold rounded cursor-pointer uppercase text-[10px] transition-colors"
+        >
+          Edit Target
+        </button>
+        <button
+          type="button"
+          onclick={() => onDismissError?.()}
+          class="px-2.5 py-1 bg-surface-container-lowest border border-error/30 text-error hover:bg-error/10 font-bold rounded cursor-pointer uppercase text-[10px] transition-colors"
+        >
+          Dismiss
+        </button>
+      </div>
+    </section>
+  {/if}
 
   <!-- POSTURE SCORE & SEVERITY GAUGES SECTION -->
   <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch">

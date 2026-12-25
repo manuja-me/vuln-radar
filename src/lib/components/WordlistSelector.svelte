@@ -12,13 +12,10 @@
     exportWordlistToDisk,
     downloadWordlistFromServer,
   } from "$lib/wordlists";
-  import type { WordlistCategory, WordlistConfig, WordlistItem, WordlistRecord } from "$lib/types";
+  import type { WordlistConfig, WordlistItem, WordlistRecord } from "$lib/types";
   import {
-    CheckSquare,
-    Square,
     Folder,
     FileText,
-    Key,
     Database,
     Code,
     Activity,
@@ -37,7 +34,6 @@
     Plus,
     Wand2,
     Save,
-    HardDrive,
     Server,
     Loader2,
   } from "lucide-svelte";
