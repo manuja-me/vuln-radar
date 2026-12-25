@@ -19,21 +19,25 @@
     Sliders,
     Sparkles,
     Trash2,
+    Download,
   } from "lucide-svelte";
 
   let {
     options,
     onSelectReport,
+    onNotify,
     onClose,
   }: {
     options: ScanOptions;
     onSelectReport?: (report: ScanReport) => void;
+    onNotify?: (message: string, type?: "success" | "error" | "info") => void;
     onClose?: () => void;
   } = $props();
 
   let rawUrls = $state("https://example.com\nhttps://httpbin.org\nhttp://testphp.vulnweb.com");
   let isRunning = $state(false);
   let isCancelling = $state(false);
+  let isExportingSarif = $state(false);
   let batchError = $state<string | null>(null);
   let batchItems = $state<BatchScanItem[]>([]);
   let copiedUrl = $state<string | null>(null);
@@ -60,6 +64,14 @@
       if (unlistenBatchProgress) unlistenBatchProgress();
     };
   });
+
+  const completedReports = $derived(
+    batchItems
+      .filter((item): item is BatchScanItem & { report: ScanReport } => Boolean(item.report))
+      .map((item) => item.report)
+  );
+
+  const skippedTargetsCount = $derived(batchItems.length - completedReports.length);
 
   const parsedUrls = $derived.by(() => {
     return rawUrls
@@ -149,6 +161,40 @@
     } finally {
       isRunning = false;
       isCancelling = false;
+    }
+  }
+
+  async function exportFleetSarif() {
+    if (completedReports.length === 0 || isExportingSarif) return;
+
+    isExportingSarif = true;
+    try {
+      const sarifContent = await invokeTauri<string>("export_fleet_sarif", {
+        reports: completedReports,
+      });
+
+      const filename = `vulnradar-fleet-${new Date().toISOString().slice(0, 10)}.sarif`;
+      const blob = new Blob([sarifContent], { type: "application/sarif+json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+
+      if (skippedTargetsCount > 0) {
+        onNotify?.(
+          `Exported fleet SARIF for ${completedReports.length} target(s) (${skippedTargetsCount} failed target(s) skipped)`,
+          "info"
+        );
+      } else {
+        onNotify?.(`Exported fleet SARIF for ${completedReports.length} target(s)`, "success");
+      }
+    } catch (e: unknown) {
+      console.error("Fleet SARIF export error:", e);
+      onNotify?.("Failed to export fleet SARIF report", "error");
+    } finally {
+      isExportingSarif = false;
     }
   }
 
@@ -296,7 +342,7 @@
           bind:value={rawUrls}
           disabled={isRunning}
           placeholder="https://example.com&#10;https://api.example.com&#10;https://staging.internal.net"
-          class="w-full p-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none leading-relaxed resize-y min-h-[110px]"
+          class="w-full p-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline leading-relaxed resize-y min-h-[110px]"
         ></textarea>
       </div>
 
@@ -471,14 +517,33 @@
           </div>
 
           {#if !isRunning}
-            <button
-              type="button"
-              onclick={startBatchScan}
-              class="px-2.5 py-1 bg-surface-container hover:bg-surface-container-highest border border-surface-container-high text-xs font-mono font-bold uppercase text-on-surface rounded flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <RotateCw class="w-3 h-3" />
-              <span class="hidden sm:inline">Rerun Fleet Audit</span>
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+              {#if completedReports.length > 0}
+                <button
+                  type="button"
+                  onclick={exportFleetSarif}
+                  disabled={isExportingSarif}
+                  class="px-2.5 py-1 bg-primary text-on-primary hover:bg-primary/90 text-xs font-mono font-bold uppercase rounded flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  title="Download consolidated SARIF 2.1.0 report for completed targets"
+                >
+                  {#if isExportingSarif}
+                    <Loader2 class="w-3 h-3 animate-spin" />
+                  {:else}
+                    <Download class="w-3 h-3" />
+                  {/if}
+                  <span>Export Fleet SARIF</span>
+                </button>
+              {/if}
+
+              <button
+                type="button"
+                onclick={startBatchScan}
+                class="px-2.5 py-1 bg-surface-container hover:bg-surface-container-highest border border-surface-container-high text-xs font-mono font-bold uppercase text-on-surface rounded flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              >
+                <RotateCw class="w-3 h-3" />
+                <span class="hidden sm:inline">Rerun Fleet Audit</span>
+              </button>
+            </div>
           {/if}
         </div>
 
