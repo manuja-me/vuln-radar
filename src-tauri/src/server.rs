@@ -118,28 +118,10 @@ pub fn sanitize_url(raw_url: &str) -> Result<url::Url, &'static str> {
         return Err("URLs with embedded authentication credentials are not permitted");
     }
 
-    // 7. Validate Host
-    let host = match parsed.host_str() {
-        Some(h) if !h.trim().is_empty() => h.trim().to_ascii_lowercase(),
-        _ => return Err("URL must include a valid host domain or IP address"),
-    };
+    // 7. Validate Host & prevent SSRF targeting Cloud Metadata / Link-Local Services
+    crate::ssrf::validate_url_host_static(&parsed)?;
 
-    if host.len() > 253 {
-        return Err("Host name exceeds maximum length of 253 characters");
-    }
-
-    // 8. Prevent SSRF targeting Cloud Metadata Services (AWS, GCP, Azure, OpenStack IMDS)
-    if host == "169.254.169.254"
-        || host == "metadata.google.internal"
-        || host == "100.100.100.200"
-        || host.starts_with("169.254.")
-        || host == "[fd00:ec2::254]"
-        || host.starts_with("[fe80:")
-    {
-        return Err("Access to cloud metadata services is strictly prohibited");
-    }
-
-    // 9. Validate port range if specified
+    // 8. Validate port range if specified
     if let Some(port) = parsed.port() {
         if port == 0 {
             return Err("Port 0 is invalid");
@@ -635,6 +617,9 @@ mod tests {
     fn test_sanitize_url_valid() {
         assert!(sanitize_url("https://example.com").is_ok());
         assert!(sanitize_url("http://localhost:8080/test").is_ok());
+        assert!(sanitize_url("http://127.0.0.1:3000/api").is_ok());
+        assert!(sanitize_url("http://192.168.1.50:8080/").is_ok());
+        assert!(sanitize_url("http://10.0.0.12/health").is_ok());
         assert!(sanitize_url("https://sub.domain.co.uk:8443/app/").is_ok());
     }
 
@@ -651,8 +636,17 @@ mod tests {
         assert!(sanitize_url("https://attacker@legitimate.com").is_err());
 
         assert!(sanitize_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(sanitize_url("http://[::ffff:169.254.169.254]/").is_err());
+        assert!(sanitize_url("http://[::ffff:a9fe:a9fe]/latest/meta-data").is_err());
+        assert!(sanitize_url("http://2852039166/latest/meta-data").is_err());
+        assert!(sanitize_url("http://0xa9fea9fe/").is_err());
         assert!(sanitize_url("http://metadata.google.internal").is_err());
-        assert!(sanitize_url("http://100.100.100.200").is_err());
+        assert!(sanitize_url("http://metadata.google.internal./").is_err());
+        assert!(sanitize_url("http://100.100.100.200/").is_err());
+        assert!(sanitize_url("http://[::ffff:100.100.100.200]/").is_err());
+        assert!(sanitize_url("http://[fe80::1]/").is_err());
+        assert!(sanitize_url("http://[febf::1234]/").is_err());
+        assert!(sanitize_url("http://[fd00:ec2::254]/latest/meta-data").is_err());
 
         assert!(sanitize_url("https://example.com\r\nInjected:header").is_err());
         assert!(sanitize_url("https://example.com%0d%0aInjected:header").is_err());
