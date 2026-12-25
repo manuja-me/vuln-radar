@@ -1,12 +1,15 @@
 use crate::models::{Category, Finding, Severity};
+use crate::scanner::http::read_bounded_text;
+use crate::scanner::ScopedHttpClient;
 use reqwest::header::HeaderMap;
-use reqwest::Client;
 use std::time::Duration;
 use url::Url;
 
+const MAX_RCE_PROBE_BODY_BYTES: usize = 256 * 1024;
+
 /// Audits URL query parameters, server/technology headers, and high-risk exposed endpoints for RCE risks.
 pub async fn audit_rce_risks(
-    client: &Client,
+    client: &ScopedHttpClient,
     parsed_url: &Url,
     headers: &HeaderMap,
     technologies: &[String],
@@ -319,7 +322,10 @@ pub fn audit_version_cves(
 }
 
 /// Safely probes high-risk management and debug endpoints commonly abused for RCE.
-pub async fn probe_dangerous_rce_endpoints(client: &Client, base_url: &Url) -> Vec<Finding> {
+pub async fn probe_dangerous_rce_endpoints(
+    client: &ScopedHttpClient,
+    base_url: &Url,
+) -> Vec<Finding> {
     let probes = [
         (
             "/actuator/env",
@@ -380,9 +386,7 @@ pub async fn probe_dangerous_rce_endpoints(client: &Client, base_url: &Url) -> V
             let client = client.clone();
             set.spawn(async move {
                 let req = client
-                    .get(probe_url.as_str())
-                    .timeout(Duration::from_secs(4))
-                    .send()
+                    .get(&probe_url, Some(Duration::from_secs(4)))
                     .await;
 
                 if let Ok(resp) = req {
@@ -396,7 +400,9 @@ pub async fn probe_dangerous_rce_endpoints(client: &Client, base_url: &Url) -> V
                             .unwrap_or("")
                             .to_lowercase();
 
-                        if let Ok(body) = resp.text().await {
+                        if let Ok(body) =
+                            read_bounded_text(resp, MAX_RCE_PROBE_BODY_BYTES).await
+                        {
                             let is_confirmed = if path.contains("actuator") {
                                 body.contains(match_str) && (content_type.contains("json") || body.starts_with('{'))
                             } else if path == "/script" {
@@ -462,4 +468,94 @@ pub async fn probe_dangerous_rce_endpoints(client: &Client, base_url: &Url) -> V
     }
 
     findings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scanner::http::test_utils::build_high_ratio_gzip;
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn test_probe_dangerous_rce_endpoints_caps_50mb_plain_and_high_ratio_gzip() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let gzip_actuator = Arc::new(build_high_ratio_gzip(
+                b"{\"propertySources\":[{\"name\":\"env\",\"padding\":\"",
+                b'R',
+                8 * 1024 * 1024,
+            ));
+
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let gzip_actuator = gzip_actuator.clone();
+                tokio::spawn(async move {
+                    let mut req_buf = [0u8; 2048];
+                    let n = socket.read(&mut req_buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&req_buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+
+                    match path {
+                        "/actuator/env" => {
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                gzip_actuator.len()
+                            );
+                            let _ = socket.write_all(header.as_bytes()).await;
+                            let _ = socket.write_all(&gzip_actuator).await;
+                        }
+                        "/server-status" => {
+                            let total: usize = 50 * 1024 * 1024;
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                total
+                            );
+                            if socket.write_all(header.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            let chunk = vec![b'S'; 16 * 1024];
+                            let mut sent = 0;
+                            while sent < total {
+                                let to_send = (total - sent).min(chunk.len());
+                                if socket.write_all(&chunk[..to_send]).await.is_err() {
+                                    break;
+                                }
+                                sent += to_send;
+                            }
+                        }
+                        _ => {
+                            let _ = socket
+                                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let raw_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let base_url = Url::parse(&format!("http://{}", addr)).unwrap();
+        let client = ScopedHttpClient::new(raw_client, base_url.clone(), HeaderMap::new());
+
+        let findings = probe_dangerous_rce_endpoints(&client, &base_url).await;
+
+        // High-ratio gzip /actuator/env was capped at 256 KiB and still confirmed
+        assert!(findings
+            .iter()
+            .any(|f| f.id == "rce-exposed-endpoint-actuator-env"));
+        // Oversized 50 MiB /server-status was aborted cleanly without OOM
+        assert!(!findings
+            .iter()
+            .any(|f| f.id == "rce-exposed-endpoint-server-status"));
+    }
 }
