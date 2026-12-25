@@ -540,38 +540,6 @@ fn export_report_markdown(report: ScanReport) -> String {
     md
 }
 
-#[tauri::command]
-async fn minimize_window(window: tauri::Window) -> Result<(), String> {
-    window.minimize().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn toggle_maximize_window(window: tauri::Window) -> Result<bool, String> {
-    let is_max = window.is_maximized().map_err(|e| e.to_string())?;
-    if is_max {
-        window.unmaximize().map_err(|e| e.to_string())?;
-        Ok(false)
-    } else {
-        window.maximize().map_err(|e| e.to_string())?;
-        Ok(true)
-    }
-}
-
-#[tauri::command]
-async fn close_window(window: tauri::Window) -> Result<(), String> {
-    window.close().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn hide_to_tray(window: tauri::Window) -> Result<(), String> {
-    window.hide().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn is_window_maximized(window: tauri::Window) -> Result<bool, String> {
-    window.is_maximized().map_err(|e| e.to_string())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -742,12 +710,7 @@ pub fn run() {
             generate_dynamic_wordlist,
             export_wordlist_file,
             get_server_port,
-            get_signature_matrix,
-            minimize_window,
-            toggle_maximize_window,
-            close_window,
-            hide_to_tray,
-            is_window_maximized
+            get_signature_matrix
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
