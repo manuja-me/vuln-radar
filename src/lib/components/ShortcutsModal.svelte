@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { X, Keyboard, Command } from "lucide-svelte";
+  import { X, Keyboard } from "lucide-svelte";
 
   let {
     isOpen = false,
