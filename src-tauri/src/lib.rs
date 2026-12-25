@@ -14,13 +14,20 @@ use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
     BatchScanItem, BatchScanProgressEvent, DynamicWordlistParams, MonitorTarget,
-    PathAnalysisProgressEvent, PathProbeResult, ScanDiffReport, ScanOptions, ScanReport,
-    ScanSummary, TriageRule, TriageStatus, TriageUpdateResult, WordlistRecord,
+    PathProbeProgressEvent, PathProbeResult, ScanDiffReport, ScanOptions, ScanReport, ScanSummary,
+    TriageRule, TriageStatus, TriageUpdateResult, WordlistRecord,
 };
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{Emitter, Manager, State};
+use tokio_util::sync::CancellationToken;
+
+type CancelTokenMap = Arc<Mutex<HashMap<String, (u64, CancellationToken)>>>;
+
+static NEXT_CANCEL_TOKEN_ID: AtomicU64 = AtomicU64::new(1);
 
 const DEFAULT_BATCH_SCAN_CONCURRENCY: usize = 4;
 const DEFAULT_WATCHDOG_SCAN_CONCURRENCY: usize = 4;
@@ -28,6 +35,42 @@ const DEFAULT_WATCHDOG_SCAN_CONCURRENCY: usize = 4;
 pub struct AppState {
     pub db: Arc<Database>,
     pub server_port: u16,
+    pub cancel_tokens: CancelTokenMap,
+}
+
+struct CancellationGuard {
+    tokens: CancelTokenMap,
+    scope: String,
+    id: u64,
+}
+
+impl Drop for CancellationGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.tokens.lock() {
+            if map.get(&self.scope).is_some_and(|(id, _)| *id == self.id) {
+                map.remove(&self.scope);
+            }
+        }
+    }
+}
+
+fn register_cancellation_token(
+    tokens: &CancelTokenMap,
+    scope: &str,
+) -> (CancellationToken, CancellationGuard) {
+    let id = NEXT_CANCEL_TOKEN_ID.fetch_add(1, Ordering::SeqCst);
+    let token = CancellationToken::new();
+    if let Ok(mut map) = tokens.lock() {
+        if let Some((_, existing)) = map.insert(scope.to_string(), (id, token.clone())) {
+            existing.cancel();
+        }
+    }
+    let guard = CancellationGuard {
+        tokens: tokens.clone(),
+        scope: scope.to_string(),
+        id,
+    };
+    (token, guard)
 }
 
 const PATH_PROBE_BODY_CAP: usize = 65_536;
@@ -46,6 +89,18 @@ where
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cancel_scan(state: State<'_, AppState>, scope: String) -> Result<bool, String> {
+    let scope_key = scope.trim().to_lowercase();
+    if let Ok(map) = state.cancel_tokens.lock() {
+        if let Some((_, token)) = map.get(&scope_key) {
+            token.cancel();
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn normalize_and_sanitize_target_url(target_url: &str) -> Result<url::Url, String> {
@@ -80,23 +135,25 @@ fn build_probe_url(base_url: &url::Url, clean_path: &str) -> url::Url {
     target_probe_url
 }
 
-async fn analyze_paths_with_progress<P>(
+async fn execute_path_analysis(
     target_url: String,
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
     allow_insecure_tls: Option<bool>,
-    mut on_progress: P,
-) -> Result<Vec<PathProbeResult>, String>
-where
-    P: FnMut(PathAnalysisProgressEvent),
-{
+    cancel_token: CancellationToken,
+    on_progress: Option<Arc<dyn Fn(PathProbeProgressEvent) + Send + Sync>>,
+) -> Result<Vec<PathProbeResult>, String> {
+    if cancel_token.is_cancelled() {
+        return Err(scanner::SCAN_CANCELLED_ERR.to_string());
+    }
     let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
     let insecure_tls = allow_insecure_tls.unwrap_or(false);
     let base_url = normalize_and_sanitize_target_url(&target_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
     let total = sanitized_paths.len();
+    let completed_counter = Arc::new(AtomicUsize::new(0));
 
     let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
         .await
@@ -117,27 +174,46 @@ where
     let mut set = tokio::task::JoinSet::new();
 
     for clean_path in sanitized_paths {
+        if cancel_token.is_cancelled() {
+            break;
+        }
+
         let sem = semaphore.clone();
         let client_clone = base_client.clone();
         let config_clone = request_config.clone();
+        let child_token = cancel_token.child_token();
+        let progress_cb = on_progress.clone();
+        let completed_ref = completed_counter.clone();
         let target_probe_url = build_probe_url(&base_url, &clean_path);
 
         let base_url_str = base_url.to_string();
         let mut probe_target = base_target.clone();
         probe_target.url = target_probe_url;
-
         set.spawn(async move {
-            let _permit = sem.acquire().await.ok();
-            let start = Instant::now();
-            let res = crate::ssrf::send_get_with_prevalidated_initial(
-                probe_target,
-                &client_clone,
-                &config_clone,
-            )
-            .await;
+            let _permit = tokio::select! {
+                _ = child_token.cancelled() => return ProbeOutcome::OtherError,
+                permit = sem.acquire() => match permit {
+                    Ok(p) => p,
+                    Err(_) => return ProbeOutcome::OtherError,
+                },
+            };
+
+            if child_token.is_cancelled() {
+                return ProbeOutcome::OtherError;
+            }
+
+            let start = std::time::Instant::now();
+            let res = tokio::select! {
+                _ = child_token.cancelled() => return ProbeOutcome::OtherError,
+                r = crate::ssrf::send_get_with_prevalidated_initial(
+                    probe_target,
+                    &client_clone,
+                    &config_clone,
+                ) => r,
+            };
             let elapsed = start.elapsed().as_millis() as u64;
 
-            match res {
+            let item = match res {
                 Ok(validated) => {
                     let mut resp = validated.response;
                     let status = resp.status().as_u16();
@@ -156,11 +232,20 @@ where
                         usize::try_from(cl).unwrap_or(usize::MAX)
                     } else {
                         let mut total = 0usize;
-                        while let Ok(Some(chunk)) = resp.chunk().await {
-                            total = total.saturating_add(chunk.len());
-                            if total >= PATH_PROBE_BODY_CAP {
-                                total = PATH_PROBE_BODY_CAP;
-                                break;
+                        loop {
+                            let next = tokio::select! {
+                                _ = child_token.cancelled() => return ProbeOutcome::OtherError,
+                                c = resp.chunk() => c,
+                            };
+                            match next {
+                                Ok(Some(chunk)) => {
+                                    total = total.saturating_add(chunk.len());
+                                    if total >= PATH_PROBE_BODY_CAP {
+                                        total = PATH_PROBE_BODY_CAP;
+                                        break;
+                                    }
+                                }
+                                _ => break,
                             }
                         }
                         total
@@ -189,27 +274,34 @@ where
                     }
                 }
                 Err(crate::ssrf::SsrfFetchError::Policy(_)) => ProbeOutcome::OtherError,
+            };
+
+            if !child_token.is_cancelled() {
+                let completed = completed_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                let probe_res = match &item {
+                    ProbeOutcome::Result(r) => Some(r.clone()),
+                    _ => None,
+                };
+                if let Some(cb) = &progress_cb {
+                    cb(PathProbeProgressEvent {
+                        completed,
+                        total,
+                        result: probe_res,
+                        cancelled: false,
+                    });
+                }
             }
+            item
         });
     }
 
     let mut results = Vec::new();
-    let mut pending_batch = Vec::new();
-    let mut completed = 0usize;
-    let mut probes_since_emit = 0usize;
-    let mut last_emit = Instant::now();
     let mut first_tls_error: Option<String> = None;
 
     while let Some(res) = set.join_next().await {
-        completed += 1;
-        probes_since_emit += 1;
-
         if let Ok(outcome) = res {
             match outcome {
-                ProbeOutcome::Result(item) => {
-                    results.push(item.clone());
-                    pending_batch.push(item);
-                }
+                ProbeOutcome::Result(item) => results.push(item),
                 ProbeOutcome::TlsError(msg) => {
                     if first_tls_error.is_none() {
                         first_tls_error = Some(msg);
@@ -218,21 +310,18 @@ where
                 ProbeOutcome::OtherError => {}
             }
         }
+    }
 
-        let should_emit = probes_since_emit >= 5
-            || last_emit.elapsed() >= Duration::from_millis(150)
-            || completed == total;
-
-        if should_emit {
-            let batch = std::mem::take(&mut pending_batch);
-            on_progress(PathAnalysisProgressEvent {
-                completed,
+    if cancel_token.is_cancelled() {
+        if let Some(cb) = &on_progress {
+            cb(PathProbeProgressEvent {
+                completed: completed_counter.load(Ordering::SeqCst),
                 total,
-                batch,
+                result: None,
+                cancelled: true,
             });
-            probes_since_emit = 0;
-            last_emit = Instant::now();
         }
+        return Err(scanner::SCAN_CANCELLED_ERR.to_string());
     }
 
     match (results.is_empty(), first_tls_error) {
@@ -329,21 +418,27 @@ fn remove_triage_rule_and_recalculate(
 #[tauri::command]
 async fn analyze_paths(
     app: tauri::AppHandle,
+    state: State<'_, AppState>,
     target_url: String,
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
     allow_insecure_tls: Option<bool>,
 ) -> Result<Vec<PathProbeResult>, String> {
-    analyze_paths_with_progress(
+    let (cancel_token, _guard) = register_cancellation_token(&state.cancel_tokens, "paths");
+    let app_handle = app.clone();
+    let on_progress: Arc<dyn Fn(PathProbeProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+        let _ = app_handle.emit("path_probe_progress", &ev);
+    });
+
+    execute_path_analysis(
         target_url,
         paths,
         timeout_seconds,
         concurrency,
         allow_insecure_tls,
-        |event| {
-            let _ = app.emit("path_analysis_progress", event);
-        },
+        cancel_token,
+        Some(on_progress),
     )
     .await
 }
@@ -404,6 +499,7 @@ async fn fetch_path_body(
 
 #[tauri::command]
 async fn scan_target(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     target_url: Option<String>,
     url: Option<String>,
@@ -412,7 +508,15 @@ async fn scan_target(
     let effective_url = target_url
         .or(url)
         .ok_or_else(|| "Target URL cannot be empty.".to_string())?;
-    let mut report = scanner::run_scan(&effective_url, options).await?;
+    let (cancel_token, _guard) = register_cancellation_token(&state.cancel_tokens, "single");
+    let app_handle = app.clone();
+    let on_progress: scanner::ProgressCallback = Arc::new(move |ev| {
+        let _ = app_handle.emit("scan_progress", &ev);
+    });
+
+    let mut report =
+        scanner::run_scan_with_progress(&effective_url, options, cancel_token, Some(on_progress))
+            .await?;
     let db = Arc::clone(&state.db);
     let report = tokio::task::spawn_blocking(move || {
         apply_saved_triage(&db, &mut report);
@@ -424,33 +528,18 @@ async fn scan_target(
     Ok(report)
 }
 
-#[cfg(test)]
 async fn execute_batch_scans<F, Fut>(
-    db: Arc<Database>,
+    db: Option<Arc<Database>>,
     urls: Vec<String>,
     options: Option<ScanOptions>,
     max_concurrency: usize,
+    cancel_token: CancellationToken,
+    on_progress: Option<Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync>>,
     scan_fn: F,
 ) -> Vec<BatchScanItem>
 where
-    F: Fn(String, Option<ScanOptions>) -> Fut + Send + Sync + 'static,
+    F: Fn(String, Option<ScanOptions>, CancellationToken) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<ScanReport, String>> + Send + 'static,
-{
-    execute_batch_scans_with_progress(db, urls, options, max_concurrency, scan_fn, |_| {}).await
-}
-
-async fn execute_batch_scans_with_progress<F, Fut, P>(
-    db: Arc<Database>,
-    urls: Vec<String>,
-    options: Option<ScanOptions>,
-    max_concurrency: usize,
-    scan_fn: F,
-    mut on_progress: P,
-) -> Vec<BatchScanItem>
-where
-    F: Fn(String, Option<ScanOptions>) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Result<ScanReport, String>> + Send + 'static,
-    P: FnMut(BatchScanProgressEvent),
 {
     let targets: Vec<(usize, String)> = urls
         .into_iter()
@@ -466,6 +555,7 @@ where
     let total_targets = targets.len();
     let semaphore = Arc::new(tokio::sync::Semaphore::new(max_concurrency.max(1)));
     let scan_fn = Arc::new(scan_fn);
+    let completed_counter = Arc::new(AtomicUsize::new(0));
     let mut join_set = tokio::task::JoinSet::new();
 
     for (idx, url) in targets {
@@ -473,63 +563,205 @@ where
         let db_clone = db.clone();
         let opts_clone = options.clone();
         let scan_fn_clone = scan_fn.clone();
+        let cancel_clone = cancel_token.clone();
+        let on_progress_clone = on_progress.clone();
+        let completed_clone = completed_counter.clone();
 
         join_set.spawn(async move {
-            let scan_result = {
-                let _permit = match sem.acquire_owned().await {
-                    Ok(permit) => permit,
-                    Err(e) => {
-                        return (
-                            idx,
-                            BatchScanItem {
+            if cancel_clone.is_cancelled() {
+                let item = BatchScanItem {
+                    url,
+                    status: "cancelled".to_string(),
+                    report: None,
+                    error: Some(scanner::SCAN_CANCELLED_ERR.to_string()),
+                };
+                if let Some(cb) = &on_progress_clone {
+                    cb(BatchScanProgressEvent {
+                        index: idx,
+                        total: total_targets,
+                        completed: completed_clone.load(Ordering::SeqCst),
+                        item: item.clone(),
+                        cancelled: true,
+                    });
+                }
+                return (idx, item);
+            }
+
+            let permit = tokio::select! {
+                biased;
+                _ = cancel_clone.cancelled() => {
+                    let item = BatchScanItem {
+                        url,
+                        status: "cancelled".to_string(),
+                        report: None,
+                        error: Some(scanner::SCAN_CANCELLED_ERR.to_string()),
+                    };
+                    if let Some(cb) = &on_progress_clone {
+                        cb(BatchScanProgressEvent {
+                            index: idx,
+                            total: total_targets,
+                            completed: completed_clone.load(Ordering::SeqCst),
+                            item: item.clone(),
+                            cancelled: true,
+                        });
+                    }
+                    return (idx, item);
+                }
+                permit_res = sem.acquire_owned() => {
+                    match permit_res {
+                        Ok(permit) => permit,
+                        Err(e) => {
+                            let done = completed_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                            let item = BatchScanItem {
                                 url,
                                 status: "failed".to_string(),
                                 report: None,
                                 error: Some(format!("Scan concurrency limiter closed: {}", e)),
-                            },
-                        );
+                            };
+                            if let Some(cb) = &on_progress_clone {
+                                cb(BatchScanProgressEvent {
+                                    index: idx,
+                                    total: total_targets,
+                                    completed: done,
+                                    item: item.clone(),
+                                    cancelled: false,
+                                });
+                            }
+                            return (idx, item);
+                        }
                     }
-                };
-                scan_fn_clone(url.clone(), opts_clone).await
+                }
             };
+
+            if cancel_clone.is_cancelled() {
+                drop(permit);
+                let item = BatchScanItem {
+                    url,
+                    status: "cancelled".to_string(),
+                    report: None,
+                    error: Some(scanner::SCAN_CANCELLED_ERR.to_string()),
+                };
+                if let Some(cb) = &on_progress_clone {
+                    cb(BatchScanProgressEvent {
+                        index: idx,
+                        total: total_targets,
+                        completed: completed_clone.load(Ordering::SeqCst),
+                        item: item.clone(),
+                        cancelled: true,
+                    });
+                }
+                return (idx, item);
+            }
+
+            if let Some(cb) = &on_progress_clone {
+                cb(BatchScanProgressEvent {
+                    index: idx,
+                    total: total_targets,
+                    completed: completed_clone.load(Ordering::SeqCst),
+                    item: BatchScanItem {
+                        url: url.clone(),
+                        status: "scanning".to_string(),
+                        report: None,
+                        error: None,
+                    },
+                    cancelled: false,
+                });
+            }
+
+            let scan_result = scan_fn_clone(url.clone(), opts_clone, cancel_clone.clone()).await;
+            drop(permit);
 
             let item = match scan_result {
                 Ok(mut report) => {
-                    let report = match tokio::task::spawn_blocking(move || {
-                        if !report.findings.is_empty() {
-                            apply_saved_triage(&db_clone, &mut report);
-                        }
-                        let _ = db_clone.save_scan(&report);
-                        report
-                    })
-                    .await
-                    {
-                        Ok(report) => report,
-                        Err(e) => {
-                            return (
-                                idx,
-                                BatchScanItem {
+                    let report = if let Some(database) = db_clone {
+                        match tokio::task::spawn_blocking(move || {
+                            if !report.findings.is_empty() {
+                                apply_saved_triage(&database, &mut report);
+                            }
+                            let _ = database.save_scan(&report);
+                            report
+                        })
+                        .await
+                        {
+                            Ok(report) => report,
+                            Err(e) => {
+                                let done = completed_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                                let item = BatchScanItem {
                                     url,
                                     status: "failed".to_string(),
                                     report: None,
                                     error: Some(e.to_string()),
-                                },
-                            );
+                                };
+                                if let Some(cb) = &on_progress_clone {
+                                    cb(BatchScanProgressEvent {
+                                        index: idx,
+                                        total: total_targets,
+                                        completed: done,
+                                        item: item.clone(),
+                                        cancelled: false,
+                                    });
+                                }
+                                return (idx, item);
+                            }
                         }
+                    } else {
+                        report
                     };
-                    BatchScanItem {
+                    let done = completed_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                    let item = BatchScanItem {
                         url,
                         status: "completed".to_string(),
                         report: Some(report),
                         error: None,
+                    };
+                    if let Some(cb) = &on_progress_clone {
+                        cb(BatchScanProgressEvent {
+                            index: idx,
+                            total: total_targets,
+                            completed: done,
+                            item: item.clone(),
+                            cancelled: false,
+                        });
                     }
+                    item
                 }
-                Err(e) => BatchScanItem {
-                    url,
-                    status: "failed".to_string(),
-                    report: None,
-                    error: Some(e),
-                },
+                Err(e) if cancel_clone.is_cancelled() || e == scanner::SCAN_CANCELLED_ERR => {
+                    let item = BatchScanItem {
+                        url,
+                        status: "cancelled".to_string(),
+                        report: None,
+                        error: Some(scanner::SCAN_CANCELLED_ERR.to_string()),
+                    };
+                    if let Some(cb) = &on_progress_clone {
+                        cb(BatchScanProgressEvent {
+                            index: idx,
+                            total: total_targets,
+                            completed: completed_clone.load(Ordering::SeqCst),
+                            item: item.clone(),
+                            cancelled: true,
+                        });
+                    }
+                    item
+                }
+                Err(e) => {
+                    let done = completed_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                    let item = BatchScanItem {
+                        url,
+                        status: "failed".to_string(),
+                        report: None,
+                        error: Some(e),
+                    };
+                    if let Some(cb) = &on_progress_clone {
+                        cb(BatchScanProgressEvent {
+                            index: idx,
+                            total: total_targets,
+                            completed: done,
+                            item: item.clone(),
+                            cancelled: false,
+                        });
+                    }
+                    item
+                }
             };
 
             (idx, item)
@@ -539,13 +771,6 @@ where
     let mut indexed_results = Vec::with_capacity(total_targets);
     while let Some(joined) = join_set.join_next().await {
         if let Ok((idx, item)) = joined {
-            let completed = indexed_results.len() + 1;
-            on_progress(BatchScanProgressEvent {
-                index: idx,
-                completed,
-                total: total_targets,
-                item: item.clone(),
-            });
             indexed_results.push((idx, item));
         }
     }
@@ -668,17 +893,26 @@ async fn scan_batch(
     urls: Vec<String>,
     options: Option<ScanOptions>,
 ) -> Result<Vec<BatchScanItem>, String> {
-    Ok(execute_batch_scans_with_progress(
-        state.db.clone(),
-        urls,
-        options,
-        DEFAULT_BATCH_SCAN_CONCURRENCY,
-        |url, opts| async move { scanner::run_scan(&url, opts).await },
-        |event| {
-            let _ = app.emit("batch_scan_progress", event);
-        },
+    let (cancel_token, _guard) = register_cancellation_token(&state.cancel_tokens, "batch");
+    let app_handle = app.clone();
+    let on_progress: Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+        let _ = app_handle.emit("batch_scan_progress", &ev);
+    });
+
+    Ok(
+        execute_batch_scans(
+            Some(state.db.clone()),
+            urls,
+            options,
+            DEFAULT_BATCH_SCAN_CONCURRENCY,
+            cancel_token,
+            Some(on_progress),
+            |url, opts, token| async move {
+                scanner::run_scan_with_progress(&url, opts, token, None).await
+            },
+        )
+        .await,
     )
-    .await)
 }
 
 #[tauri::command]
@@ -1226,6 +1460,7 @@ pub fn run() {
             app.manage(AppState {
                 db: database.clone(),
                 server_port: port,
+                cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
             });
 
             // Start background monitoring worker using Tauri async runtime
@@ -1339,6 +1574,7 @@ pub fn run() {
             fetch_path_body,
             scan_target,
             scan_batch,
+            cancel_scan,
             scan_ports,
             query_dns,
             get_history,
@@ -1575,6 +1811,138 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    #[test]
+    fn test_cancellation_guard_removes_own_token_and_preserves_newer() {
+        let map: CancelTokenMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tok1, guard1) = register_cancellation_token(&map, "single");
+        assert!(!tok1.is_cancelled());
+        assert!(map.lock().unwrap().contains_key("single"));
+
+        // Registering a second token for the same scope cancels the first
+        let (tok2, guard2) = register_cancellation_token(&map, "single");
+        assert!(tok1.is_cancelled());
+        assert!(!tok2.is_cancelled());
+
+        // Dropping the old guard must NOT remove the newer token
+        drop(guard1);
+        assert!(map.lock().unwrap().contains_key("single"));
+
+        // Dropping the active guard removes the scope cleanly
+        drop(guard2);
+        assert!(!map.lock().unwrap().contains_key("single"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_batch_scan_stops_mid_batch_on_cancel() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server_task = tokio::spawn(async move {
+            for _ in 0..64 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 1024];
+                        let _ = socket.read(&mut buf).await;
+                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<html><body></body>";
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    });
+                }
+            }
+        });
+
+        let token = CancellationToken::new();
+        let token_for_cb = token.clone();
+        let events = Arc::new(Mutex::new(Vec::<BatchScanProgressEvent>::new()));
+        let events_clone = events.clone();
+
+        let on_progress: Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+            if ev.index == 0 && ev.item.status == "completed" {
+                token_for_cb.cancel();
+            }
+            events_clone.lock().unwrap().push(ev);
+        });
+
+        let target = format!("http://{}", addr);
+        let urls = vec![target.clone(), target.clone(), target];
+        let results =
+            execute_batch_scans(
+                None,
+                urls,
+                Some(ScanOptions {
+                    timeout_seconds: Some(5),
+                    enable_port_scan: Some(false),
+                    include_subdomains: Some(false),
+                    ..Default::default()
+                }),
+                1,
+                token,
+                Some(on_progress),
+                |url, opts, tok| async move {
+                    scanner::run_scan_with_progress(&url, opts, tok, None).await
+                },
+            )
+            .await;
+
+        server_task.abort();
+
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].status, "completed");
+        assert_eq!(results[1].status, "cancelled");
+        assert_eq!(results[2].status, "cancelled");
+
+        let recorded = events.lock().unwrap();
+        assert!(recorded
+            .iter()
+            .any(|e| e.index == 0 && e.item.status == "completed"));
+        assert!(recorded.iter().any(|e| e.index == 1 && e.cancelled));
+    }
+
+    #[tokio::test]
+    async fn test_execute_path_analysis_aborts_probes_on_cancel() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Accept connections and stall so probes are in-flight when cancelled
+        let server_task = tokio::spawn(async move {
+            loop {
+                if let Ok((socket, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let _keep_alive = socket;
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                    });
+                }
+            }
+        });
+
+        let token = CancellationToken::new();
+        let token_clone = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            token_clone.cancel();
+        });
+
+        let start = std::time::Instant::now();
+        let res = execute_path_analysis(
+            format!("http://{}", addr),
+            vec![
+                "/.env".to_string(),
+                "/admin".to_string(),
+                "/config.json".to_string(),
+            ],
+            Some(10),
+            Some(2),
+            None,
+            token,
+            None,
+        )
+        .await;
+
+        server_task.abort();
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err(), scanner::SCAN_CANCELLED_ERR);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
     async fn spawn_mock_server<F, Fut>(handler: F) -> (String, tokio::task::JoinHandle<()>)
     where
         F: Fn(String, tokio::net::TcpStream) -> Fut + Send + Sync + 'static,
@@ -1639,7 +2007,7 @@ mod tests {
         })
         .await;
 
-        let results = analyze_paths_with_progress(
+        let results = execute_path_analysis(
             base_url,
             vec![
                 "/missing".to_string(),
@@ -1649,7 +2017,8 @@ mod tests {
             Some(5),
             Some(4),
             None,
-            |_| {},
+            CancellationToken::new(),
+            None,
         )
         .await
         .expect("analyze_paths should succeed");
@@ -1770,7 +2139,7 @@ mod tests {
         });
 
         let base_url = format!("http://{}", addr);
-        let results = analyze_paths_with_progress(
+        let results = execute_path_analysis(
             base_url.clone(),
             vec![
                 "/plain50m".to_string(),
@@ -1780,7 +2149,8 @@ mod tests {
             Some(5),
             Some(3),
             None,
-            |_| {},
+            CancellationToken::new(),
+            None,
         )
         .await
         .unwrap();
@@ -1848,16 +2218,17 @@ mod tests {
         });
 
         let base_url = format!("http://127.0.0.1:{}", port);
-        let results = analyze_paths_with_progress(
+        let results = execute_path_analysis(
             base_url.clone(),
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
             None,
-            |_| {},
+            CancellationToken::new(),
+            None,
         )
         .await
-        .expect("analyze_paths should succeed for explicit loopback target");
+        .expect("execute_path_analysis should succeed for explicit loopback target");
 
         assert!(
             !results.iter().any(|r| r.path == "/imds-redirect"),
@@ -1887,13 +2258,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_analyze_paths_rejects_imds_target_directly() {
-        let res = analyze_paths_with_progress(
+        let res = execute_path_analysis(
             "http://[::ffff:169.254.169.254]/".to_string(),
             vec!["/latest/meta-data".to_string()],
             Some(2),
             Some(2),
             None,
-            |_| {},
+            CancellationToken::new(),
+            None,
         )
         .await;
         assert!(res.is_err());
@@ -2052,11 +2424,13 @@ mod tests {
         let max_c = max_observed.clone();
         let start = Instant::now();
         let results = execute_batch_scans(
-            temp_db.db.clone(),
+            Some(temp_db.db.clone()),
             urls,
             None,
             DEFAULT_BATCH_SCAN_CONCURRENCY,
-            move |url, _opts| {
+            CancellationToken::new(),
+            None,
+            move |url, _opts, _tok| {
                 let active_inner = active_c.clone();
                 let max_inner = max_c.clone();
                 async move {
@@ -2088,11 +2462,13 @@ mod tests {
         let ab = active_bound.clone();
         let mb = max_bound.clone();
         let bound_results = execute_batch_scans(
-            temp_db.db.clone(),
+            Some(temp_db.db.clone()),
             six_urls,
             None,
             DEFAULT_BATCH_SCAN_CONCURRENCY,
-            move |url, _opts| {
+            CancellationToken::new(),
+            None,
+            move |url, _opts, _tok| {
                 let active_inner = ab.clone();
                 let max_inner = mb.clone();
                 async move {
@@ -2145,13 +2521,14 @@ mod tests {
         })
         .await;
 
-        let results = analyze_paths_with_progress(
+        let results = execute_path_analysis(
             base_url,
             vec!["/chunked".to_string()],
             Some(5),
             Some(1),
             None,
-            |_| {},
+            CancellationToken::new(),
+            None,
         )
         .await
         .expect("analyze_paths should succeed");
@@ -2242,10 +2619,17 @@ mod tests {
         .await;
 
         let paths: Vec<String> = (0..1000).map(|i| format!("/item-{}", i)).collect();
-        let results =
-            analyze_paths_with_progress(base_url, paths, Some(15), Some(50), None, |_| {})
-                .await
-                .expect("benchmark analyze_paths should succeed");
+        let results = execute_path_analysis(
+            base_url,
+            paths,
+            Some(15),
+            Some(50),
+            None,
+            CancellationToken::new(),
+            None,
+        )
+        .await
+        .expect("benchmark analyze_paths should succeed");
 
         server_handle.abort();
 
@@ -2280,11 +2664,13 @@ mod tests {
         ];
 
         let results = execute_batch_scans(
-            temp_db.db.clone(),
+            Some(temp_db.db.clone()),
             urls,
             None,
             DEFAULT_BATCH_SCAN_CONCURRENCY,
-            |url, _opts| async move {
+            CancellationToken::new(),
+            None,
+            |url, _opts, _tok| async move {
                 match url.as_str() {
                     "https://first.example.test" => {
                         tokio::time::sleep(Duration::from_millis(240)).await;
@@ -2486,13 +2872,20 @@ mod tests {
             "https://fast.example.test".to_string(),
         ];
 
-        let mut events = Vec::new();
-        let results = execute_batch_scans_with_progress(
-            temp_db.db.clone(),
+        let events_store: Arc<Mutex<Vec<BatchScanProgressEvent>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let events_clone = events_store.clone();
+        let on_progress: Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+            events_clone.lock().unwrap().push(ev);
+        });
+        let results = execute_batch_scans(
+            Some(temp_db.db.clone()),
             urls,
             None,
             DEFAULT_BATCH_SCAN_CONCURRENCY,
-            |url, _opts| async move {
+            CancellationToken::new(),
+            Some(on_progress),
+            |url, _opts, _tok| async move {
                 if url.contains("slow") {
                     tokio::time::sleep(Duration::from_millis(80)).await;
                     Ok(mock_report("scan_slow", &url, 90, 0))
@@ -2501,9 +2894,15 @@ mod tests {
                     Ok(mock_report("scan_fast", &url, 85, 0))
                 }
             },
-            |ev| events.push(ev),
         )
         .await;
+        let events: Vec<_> = events_store
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|ev| ev.item.status != "scanning")
+            .cloned()
+            .collect();
 
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].url, "https://slow.example.test");

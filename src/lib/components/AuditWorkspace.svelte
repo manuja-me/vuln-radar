@@ -21,16 +21,19 @@
     AlertTriangle,
     Check,
     CheckCircle2,
+    Circle,
     Database,
     EyeOff,
     FileDown,
     Filter,
     Globe,
     Loader2,
+    MinusCircle,
     Search,
     Server,
     ShieldAlert,
     Sliders,
+    Square,
     Terminal,
     Trash2,
     X,
@@ -40,10 +43,20 @@
     targetUrl = $bindable(""),
     report = null,
     isScanning = false,
+    isCancelling = false,
+    scanModules = {
+      headers: "pending",
+      ports: "pending",
+      dns: "pending",
+      heuristics: "pending",
+    },
+    scanProgressPercent = 0,
+    scanProgressMessage = "Initializing security audit...",
     scanError = null,
     scanOptions = $bindable(),
     triageRules = [],
     onScan,
+    onCancelScan,
     onTriageChange,
     onDeleteTriageRule,
     onDismissError,
@@ -56,10 +69,15 @@
     targetUrl: string;
     report: ScanReport | null;
     isScanning: boolean;
+    isCancelling?: boolean;
+    scanModules?: Record<string, "pending" | "running" | "completed" | "skipped" | "cancelled">;
+    scanProgressPercent?: number;
+    scanProgressMessage?: string;
     scanError?: string | null;
     scanOptions: ScanOptions;
     triageRules?: TriageRule[];
     onScan: (url?: string) => void;
+    onCancelScan?: () => void;
     onTriageChange?: (payload: TriageChangePayload) => Promise<void> | void;
     onDeleteTriageRule?: (ruleId: string) => Promise<void> | void;
     onDismissError?: () => void;
@@ -477,32 +495,68 @@
             </p>
           </div>
         </div>
-        <span
-          class="px-2.5 py-1 rounded bg-surface-container-lowest border border-surface-container-high text-[10px] uppercase tracking-wider text-outline shrink-0"
+        <div class="flex items-center gap-2 shrink-0">
+          <span
+            class="px-2.5 py-1 rounded bg-surface-container-lowest border border-surface-container-high text-[10px] uppercase tracking-wider text-outline"
+          >
+            Live Pipeline
+          </span>
+          {#if onCancelScan}
+            <button
+              type="button"
+              onclick={onCancelScan}
+              disabled={isCancelling}
+              class="px-3 py-1 bg-error/10 hover:bg-error/20 border border-error/40 text-error rounded text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+            >
+              <Square class="w-3 h-3 fill-current" />
+              <span>{isCancelling ? "Cancelling..." : "Cancel Scan"}</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      <!-- Live Progress Bar & Phase Status -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] text-on-surface-variant">
+          <span class="truncate pr-2">{scanProgressMessage}</span>
+          <span class="font-bold text-primary shrink-0">{scanProgressPercent}%</span>
+        </div>
+        <div
+          class="w-full h-1.5 bg-surface-container-lowest rounded-full overflow-hidden border border-surface-container-high"
         >
-          Live Pipeline
-        </span>
+          <div
+            class="h-full bg-primary transition-all duration-300"
+            style="width: {scanProgressPercent}%"
+          ></div>
+        </div>
       </div>
 
       <div
         class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] pt-3 border-t border-surface-container-high/60 text-on-surface-variant"
       >
-        <div class="flex items-center gap-1.5">
-          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
-          <span class="truncate">HTTP HEADERS</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
-          <span class="truncate">PORT DISCOVERY</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
-          <span class="truncate">DOH ANTI-SPOOF</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
-          <span class="truncate">SCA CVE HEURISTICS</span>
-        </div>
+        {#each [{ key: "headers", label: "HTTP HEADERS" }, { key: "ports", label: "PORT DISCOVERY" }, { key: "dns", label: "DOH ANTI-SPOOF" }, { key: "heuristics", label: "SCA CVE HEURISTICS" }] as mod}
+          {@const status = scanModules[mod.key] ?? "pending"}
+          <div class="flex items-center gap-1.5">
+            {#if status === "completed"}
+              <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+            {:else if status === "running"}
+              <Loader2 class="w-3.5 h-3.5 text-primary animate-spin shrink-0" />
+            {:else if status === "skipped"}
+              <MinusCircle class="w-3.5 h-3.5 text-outline shrink-0" />
+            {:else}
+              <Circle class="w-3.5 h-3.5 text-outline/50 shrink-0" />
+            {/if}
+            <span
+              class="truncate {status === 'completed'
+                ? 'text-on-surface'
+                : status === 'running'
+                  ? 'text-primary font-bold'
+                  : 'text-outline'}"
+            >
+              {mod.label}
+            </span>
+          </div>
+        {/each}
       </div>
     </section>
 

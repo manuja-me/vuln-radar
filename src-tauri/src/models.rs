@@ -398,14 +398,6 @@ pub struct BatchScanItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchScanProgressEvent {
-    pub index: usize,
-    pub completed: usize,
-    pub total: usize,
-    pub item: BatchScanItem,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PathAnalysisProgressEvent {
     pub completed: usize,
     pub total: usize,
@@ -456,6 +448,33 @@ pub struct PathProbeResult {
     pub is_found: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanProgressEvent {
+    pub target_url: String,
+    pub module: String,
+    pub status: String,
+    pub completed_steps: usize,
+    pub total_steps: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchScanProgressEvent {
+    pub index: usize,
+    pub total: usize,
+    pub completed: usize,
+    pub item: BatchScanItem,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PathProbeProgressEvent {
+    pub completed: usize,
+    pub total: usize,
+    pub result: Option<PathProbeResult>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

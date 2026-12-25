@@ -5,6 +5,7 @@
     type MonitorTarget,
     type ScanDiffReport,
     type ScanOptions,
+    type ScanProgressEvent,
     type ScanReport,
     type ScanSummary,
     type TriageChangePayload,
@@ -31,12 +32,23 @@
   import { FOOTER_SHORTCUTS } from "$lib/shortcuts";
   import { Bell, X } from "lucide-svelte";
 
+  type ModuleStatus = "pending" | "running" | "completed" | "skipped" | "cancelled";
+
   let targetUrl = $state("https://example.com");
   let isScanning = $state(false);
+  let isCancelling = $state(false);
   let scanError = $state<string | null>(null);
   let report = $state<ScanReport | null>(null);
   let history = $state<ScanSummary[]>([]);
   let monitors = $state<MonitorTarget[]>([]);
+  let scanModules = $state<Record<string, ModuleStatus>>({
+    headers: "pending",
+    ports: "pending",
+    dns: "pending",
+    heuristics: "pending",
+  });
+  let scanProgressPercent = $state(0);
+  let scanProgressMessage = $state("Initializing security audit...");
   let triageRules = $state<TriageRule[]>([]);
 
   // Scan Configuration - Default port scan enabled with Top 20
@@ -270,6 +282,7 @@
     })();
 
     let unlistenWatchdog: (() => void) | null = null;
+    let unlistenScanProgress: (() => void) | null = null;
     (async () => {
       try {
         const { listen } = await import("@tauri-apps/api/event");
@@ -278,17 +291,53 @@
           await Promise.all([loadMonitors(), loadHistory()]);
           showToast(`Watchdog: Security alert on ${event.payload.target_url}`, "error");
         });
+        unlistenScanProgress = await listen<ScanProgressEvent>("scan_progress", (event) => {
+          const payload = event.payload;
+          if (payload.module in scanModules) {
+            scanModules[payload.module] = payload.status;
+          }
+          if (payload.total_steps > 0) {
+            scanProgressPercent = Math.min(
+              100,
+              Math.round((payload.completed_steps / payload.total_steps) * 100)
+            );
+          }
+          if (payload.message) {
+            scanProgressMessage = payload.message;
+          }
+        });
       } catch {}
     })();
 
     return () => {
       window.removeEventListener("keydown", handleKeydown);
       if (unlistenWatchdog) unlistenWatchdog();
+      if (unlistenScanProgress) unlistenScanProgress();
       if (toastTimer) clearTimeout(toastTimer);
     };
   });
 
   let activeScanRequestId = 0;
+
+  function resetScanProgress() {
+    scanModules = {
+      headers: "pending",
+      ports: "pending",
+      dns: "pending",
+      heuristics: "pending",
+    };
+    scanProgressPercent = 0;
+    scanProgressMessage = "Connecting to target...";
+  }
+
+  async function handleCancelScan() {
+    if (!isScanning || isCancelling) return;
+    isCancelling = true;
+    scanProgressMessage = "Cancelling active security audit...";
+    try {
+      await invokeTauri<boolean>("cancel_scan", { scope: "single" });
+    } catch {}
+  }
 
   async function handleScan(overrideUrl?: string) {
     const url = (overrideUrl || targetUrl).trim();
@@ -299,7 +348,9 @@
 
     const requestId = ++activeScanRequestId;
     isScanning = true;
+    isCancelling = false;
     scanError = null;
+    resetScanProgress();
 
     try {
       const res = await invokeTauri<ScanReport>("scan_target", {
@@ -330,11 +381,17 @@
       if (requestId !== activeScanRequestId) return;
 
       const errStr = typeof e === "string" ? e : e?.message || "Audit failed to execute.";
-      scanError = errStr;
-      showToast(errStr, "error");
+      if (isCancelling || errStr.toLowerCase().includes("cancelled")) {
+        scanError = null;
+        showToast("Security audit cancelled", "info");
+      } else {
+        scanError = errStr;
+        showToast(errStr, "error");
+      }
     } finally {
       if (requestId === activeScanRequestId) {
         isScanning = false;
+        isCancelling = false;
       }
     }
   }
@@ -595,6 +652,7 @@
       {updateVersion}
       onCheckUpdates={handleCheckUpdates}
       onSelectWorkspace={(ws) => {
+        scanError = null;
         requestWorkspaceChange(ws as WorkspaceId);
       }}
     />
@@ -609,6 +667,10 @@
           bind:targetUrl
           {report}
           {isScanning}
+          {isCancelling}
+          {scanModules}
+          {scanProgressPercent}
+          {scanProgressMessage}
           {scanError}
           bind:scanOptions
           {triageRules}
@@ -616,6 +678,7 @@
             if (url) targetUrl = url;
             handleScan(url);
           }}
+          onCancelScan={handleCancelScan}
           onTriageChange={handleTriageChange}
           onDeleteTriageRule={handleDeleteTriageRule}
           onDismissError={() => (scanError = null)}

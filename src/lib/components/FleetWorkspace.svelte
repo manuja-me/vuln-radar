@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { BatchScanItem, BatchScanProgressEvent, ScanOptions, ScanReport } from "$lib/types";
   import {
     Layers,
     Play,
+    Square,
     Loader2,
     CheckCircle2,
     AlertOctagon,
     ArrowRight,
     ArrowLeft,
+    Ban,
+    Circle,
     Copy,
     Check,
     RotateCw,
@@ -34,11 +37,34 @@
 
   let rawUrls = $state("https://example.com\nhttps://httpbin.org\nhttp://testphp.vulnweb.com");
   let isRunning = $state(false);
+  let isCancelling = $state(false);
   let isExportingSarif = $state(false);
   let batchError = $state<string | null>(null);
   let batchItems = $state<BatchScanItem[]>([]);
   let copiedUrl = $state<string | null>(null);
   let activeFilter = $state<"all" | "completed" | "critical" | "failed">("all");
+
+  onMount(() => {
+    let unlistenBatchProgress: (() => void) | null = null;
+    (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlistenBatchProgress = await listen<BatchScanProgressEvent>(
+          "batch_scan_progress",
+          (event) => {
+            const payload = event.payload;
+            if (payload.index >= 0 && payload.index < batchItems.length) {
+              batchItems[payload.index] = payload.item;
+            }
+          }
+        );
+      } catch {}
+    })();
+
+    return () => {
+      if (unlistenBatchProgress) unlistenBatchProgress();
+    };
+  });
 
   const completedReports = $derived(
     batchItems
@@ -58,6 +84,8 @@
   const completedCount = $derived(
     batchItems.filter((i) => i.status === "completed" || i.status === "failed").length
   );
+
+  const hasCancelledItems = $derived(batchItems.some((i) => i.status === "cancelled"));
 
   const criticalTargetsCount = $derived(
     batchItems.filter((i) => (i.report?.critical_count ?? 0) > 0).length
@@ -103,12 +131,21 @@
     return await invoke<T>(cmd, args);
   }
 
+  async function cancelBatchScan() {
+    if (!isRunning || isCancelling) return;
+    isCancelling = true;
+    try {
+      await invokeTauri<boolean>("cancel_scan", { scope: "batch" });
+    } catch {}
+  }
+
   async function startBatchScan() {
     const lines = parsedUrls;
     if (lines.length === 0 || isRunning) return;
 
     cleanupProgressListener();
     isRunning = true;
+    isCancelling = false;
     batchError = null;
     activeFilter = "all";
     batchItems = lines.map((url, idx) => ({
@@ -152,7 +189,7 @@
       console.error("Batch scan error:", e);
       batchError = e?.message || String(e);
       batchItems = batchItems.map((item) =>
-        item.status === "completed" || item.status === "failed"
+        item.status === "completed" || item.status === "failed" || item.status === "cancelled"
           ? item
           : {
               ...item,
@@ -163,6 +200,7 @@
     } finally {
       cleanupProgressListener();
       isRunning = false;
+      isCancelling = false;
     }
   }
 
@@ -373,20 +411,34 @@
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled={isRunning || parsedUrls.length === 0}
-          onclick={startBatchScan}
-          class="px-5 py-2.5 bg-primary text-on-primary font-bold uppercase font-mono text-xs rounded hover:bg-primary/90 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm shrink-0"
-        >
+        <div class="flex items-center gap-2 shrink-0">
           {#if isRunning}
-            <Loader2 class="w-3.5 h-3.5 animate-spin" />
-            <span>Auditing Fleet ({completedCount}/{batchItems.length})...</span>
-          {:else}
-            <Play class="w-3.5 h-3.5 fill-current" />
-            <span>Launch Fleet Audit ({parsedUrls.length})</span>
+            <button
+              type="button"
+              disabled={isCancelling}
+              onclick={cancelBatchScan}
+              class="px-4 py-2.5 bg-error/10 hover:bg-error/20 border border-error/40 text-error font-bold uppercase font-mono text-xs rounded transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <Square class="w-3.5 h-3.5 fill-current" />
+              <span>{isCancelling ? "Cancelling..." : "Cancel"}</span>
+            </button>
           {/if}
-        </button>
+
+          <button
+            type="button"
+            disabled={isRunning || parsedUrls.length === 0}
+            onclick={startBatchScan}
+            class="px-5 py-2.5 bg-primary text-on-primary font-bold uppercase font-mono text-xs rounded hover:bg-primary/90 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm shrink-0"
+          >
+            {#if isRunning}
+              <Loader2 class="w-3.5 h-3.5 animate-spin" />
+              <span>Auditing Fleet ({completedCount}/{batchItems.length})...</span>
+            {:else}
+              <Play class="w-3.5 h-3.5 fill-current" />
+              <span>Launch Fleet Audit ({parsedUrls.length})</span>
+            {/if}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -407,7 +459,11 @@
         <div class="space-y-1.5">
           <div class="flex items-center justify-between text-xs font-mono text-outline">
             <span class="font-bold text-on-surface uppercase">
-              {isRunning ? "Fleet Audit in Progress..." : "Fleet Assessment Completed"}
+              {isRunning
+                ? "Fleet Audit in Progress..."
+                : hasCancelledItems
+                  ? "Fleet Audit Cancelled"
+                  : "Fleet Assessment Completed"}
             </span>
             <span>
               {completedCount} / {batchItems.length} Audited ({batchItems.length > 0
@@ -551,6 +607,8 @@
                     <Clock class="w-4 h-4 text-outline shrink-0" />
                   {:else if item.status === "completed"}
                     <CheckCircle2 class="w-4 h-4 text-emerald-400 shrink-0" />
+                  {:else if item.status === "cancelled"}
+                    <Ban class="w-4 h-4 text-amber-400 shrink-0" />
                   {:else}
                     <AlertOctagon class="w-4 h-4 text-error shrink-0" />
                   {/if}
@@ -628,6 +686,8 @@
                     </span>
                   {:else if item.status === "pending"}
                     <span class="text-[11px] text-outline font-bold uppercase">Queued</span>
+                  {:else if item.status === "cancelled"}
+                    <span class="text-[11px] text-amber-400 font-bold uppercase"> Cancelled </span>
                   {:else}
                     <span class="text-[11px] text-error font-bold uppercase"> Audit Failed </span>
                   {/if}

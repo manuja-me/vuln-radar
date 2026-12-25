@@ -2,8 +2,8 @@
   import { onDestroy, onMount } from "svelte";
   import AccessibleCheckbox from "./AccessibleCheckbox.svelte";
   import type {
-    PathAnalysisProgressEvent,
     PathProbeResult,
+    PathProbeProgressEvent,
     WordlistRecord,
     DynamicWordlistParams,
   } from "$lib/types";
@@ -23,6 +23,7 @@
     Upload,
     FileText,
     Play,
+    Square,
     Loader2,
     AlertTriangle,
     AlertOctagon,
@@ -62,8 +63,11 @@
   let generatorError = $state<string | null>(null);
   let selectedPreset = $state<string>("sensitive");
   let isAnalyzing = $state<boolean>(false);
+  let isCancelling = $state<boolean>(false);
+  let probedCount = $state<number>(0);
   let analysisError = $state<string | null>(null);
   let results = $state<PathProbeResult[]>([]);
+  let fallbackAbortController: AbortController | null = null;
   let completedProbes = $state<number>(0);
   let totalProbes = $state<number>(0);
   let pendingDeleteWordlist = $state<WordlistRecord | null>(null);
@@ -123,8 +127,30 @@
     }
   });
 
-  onMount(async () => {
-    await loadWordlists();
+  onMount(() => {
+    loadWordlists();
+
+    let unlistenPathProgress: (() => void) | null = null;
+    (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlistenPathProgress = await listen<PathProbeProgressEvent>(
+          "path_probe_progress",
+          (event) => {
+            const payload = event.payload;
+            probedCount = payload.completed;
+            if (payload.result) {
+              results = [...results, payload.result];
+            }
+          }
+        );
+      } catch {}
+    })();
+
+    return () => {
+      if (unlistenPathProgress) unlistenPathProgress();
+      if (fallbackAbortController) fallbackAbortController.abort();
+    };
   });
 
   async function loadWordlists() {
@@ -283,6 +309,17 @@
     }
   }
 
+  async function stopAnalysis() {
+    if (!isAnalyzing || isCancelling) return;
+    isCancelling = true;
+    if (fallbackAbortController) {
+      fallbackAbortController.abort();
+    }
+    try {
+      await invokeTauri<boolean>("cancel_scan", { scope: "paths" });
+    } catch {}
+  }
+
   async function startAnalysis() {
     let url = targetUrl.trim();
     if (!url || parsedPaths.length === 0 || isAnalyzing) return;
@@ -293,6 +330,8 @@
 
     cleanupProgressListener();
     isAnalyzing = true;
+    isCancelling = false;
+    probedCount = 0;
     analysisError = null;
     results = [];
     completedProbes = 0;
@@ -307,33 +346,6 @@
     const seenPaths = new Set<string>();
 
     try {
-      try {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlistenPathProgress = await listen<PathAnalysisProgressEvent>(
-          "path_analysis_progress",
-          (event) => {
-            const payload = event.payload;
-            if (!payload) return;
-            completedProbes = payload.completed;
-            totalProbes = payload.total;
-            if (payload.batch && payload.batch.length > 0) {
-              const incoming: PathProbeResult[] = [];
-              for (const item of payload.batch) {
-                if (!seenPaths.has(item.path)) {
-                  seenPaths.add(item.path);
-                  incoming.push(item);
-                }
-              }
-              if (incoming.length > 0) {
-                results = [...results, ...incoming];
-              }
-            }
-          }
-        );
-      } catch (listenErr) {
-        console.warn("Could not subscribe to path_analysis_progress events:", listenErr);
-      }
-
       const probeResults = await invokeTauri<PathProbeResult[]>("analyze_paths", {
         targetUrl: url,
         paths: parsedPaths,
@@ -342,13 +354,18 @@
         allowInsecureTls,
       });
       results = probeResults;
-      completedProbes = totalProbes;
+      probedCount = parsedPaths.length;
+      completedProbes = totalProbes || parsedPaths.length;
     } catch (e: any) {
       const errMsg = typeof e === "string" ? e : e?.message || "Path probe execution failed.";
-      analysisError = errMsg;
-      if (errMsg.toLowerCase().includes("tls certificate")) {
+      if (isCancelling || errMsg.toLowerCase().includes("cancelled")) {
+        analysisError = null;
+        showToastMsg("Path Radar scan cancelled");
+      } else if (errMsg.toLowerCase().includes("tls certificate")) {
+        analysisError = errMsg;
         console.warn("Backend analyze_paths rejected untrusted TLS certificate:", e);
       } else {
+        analysisError = errMsg;
         console.warn("Backend analyze_paths failed, falling back to client fetch:", e);
         try {
           await clientSideFallbackScan(url, parsedPaths);
@@ -357,6 +374,8 @@
     } finally {
       cleanupProgressListener();
       isAnalyzing = false;
+      isCancelling = false;
+      fallbackAbortController = null;
     }
   }
 
@@ -415,17 +434,28 @@
   async function clientSideFallbackScan(baseUrl: string, paths: string[]) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const probeResults: PathProbeResult[] = [];
+    const controller = new AbortController();
+    fallbackAbortController = controller;
     totalProbes = paths.length;
     completedProbes = 0;
 
     for (const p of paths) {
+      if (controller.signal.aborted) {
+        break;
+      }
+
       const fullUrl = `${cleanBase}${p}`;
       const start = performance.now();
+      const reqController = new AbortController();
+      const onOuterAbort = () => reqController.abort();
+      controller.signal.addEventListener("abort", onOuterAbort, { once: true });
+      const timer = setTimeout(() => reqController.abort(), timeoutMs);
+
       try {
         const resp = await fetch(fullUrl, {
           method: "GET",
           headers: { Accept: "*/*" },
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: reqController.signal,
         });
         const elapsed = Math.round(performance.now() - start);
         const status = resp.status;
@@ -465,10 +495,23 @@
         };
         probeResults.push(item);
         results = [...probeResults];
-      } catch {}
-      completedProbes += 1;
+      } catch {
+        if (controller.signal.aborted) {
+          break;
+        }
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener("abort", onOuterAbort);
+      }
+
+      probedCount += 1;
+      completedProbes = probedCount;
     }
-    if (probeResults.length > 0) {
+
+    if (controller.signal.aborted) {
+      analysisError = null;
+      showToastMsg("Path Radar scan cancelled");
+    } else if (probeResults.length > 0) {
       results = probeResults;
       analysisError = null;
     }
@@ -800,6 +843,18 @@
         </button>
       {/if}
 
+      {#if isAnalyzing}
+        <button
+          type="button"
+          onclick={stopAnalysis}
+          disabled={isCancelling}
+          class="h-9 flex items-center gap-1.5 bg-error/10 hover:bg-error/20 border border-error/40 text-error px-3.5 rounded font-mono text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <Square class="w-3.5 h-3.5 fill-current" />
+          <span>{isCancelling ? "Stopping..." : "Stop Path Radar"}</span>
+        </button>
+      {/if}
+
       <button
         type="button"
         onclick={startAnalysis}
@@ -808,7 +863,7 @@
       >
         {#if isAnalyzing}
           <RefreshCw class="w-3.5 h-3.5 animate-spin" />
-          <span>Scanning ({completedProbes}/{totalProbes || parsedPaths.length})</span>
+          <span>Scanning ({probedCount}/{totalProbes || parsedPaths.length})</span>
         {:else}
           <Play class="w-3.5 h-3.5 fill-current" />
           <span>Start Path Radar ({parsedPaths.length})</span>
@@ -982,7 +1037,7 @@
       <div
         class="bg-secondary h-full rounded-full transition-all duration-300"
         style="width: {(totalProbes || parsedPaths.length) > 0
-          ? Math.min(100, Math.round((completedProbes / (totalProbes || parsedPaths.length)) * 100))
+          ? Math.min(100, Math.round((probedCount / (totalProbes || parsedPaths.length)) * 100))
           : 0}%;"
       ></div>
     </div>
