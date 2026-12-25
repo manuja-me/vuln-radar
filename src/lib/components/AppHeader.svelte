@@ -136,7 +136,7 @@
   <div data-tauri-drag-region class="flex-1 h-full flex items-center justify-center px-4 min-w-0">
     <span
       data-tauri-drag-region
-      class="font-mono text-[11px] text-outline/60 truncate pointer-events-none select-none"
+      class="font-mono text-[11px] text-outline truncate pointer-events-none select-none"
     >
       VulnRadar — Enterprise Security Posture & Vulnerability Scanner
     </span>

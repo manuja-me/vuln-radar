@@ -1,182 +1,5 @@
 import type { WordlistItem, WordlistRecord, DynamicWordlistParams } from "$lib/types";
 
-export const BUILTIN_WORDLISTS: WordlistItem[] = [
-  {
-    id: "common_paths",
-    name: "Common Web Paths & Administration",
-    category: "paths",
-    description:
-      "High-value administrative routes, login portals, dashboards, and control consoles.",
-    tags: ["Auth", "Admin", "Portals", "Common"],
-    paths: [
-      "/admin",
-      "/admin/login",
-      "/administrator",
-      "/login",
-      "/signin",
-      "/dashboard",
-      "/portal",
-      "/console",
-      "/auth",
-      "/user/login",
-      "/account/login",
-      "/manage",
-      "/backend",
-      "/cpanel",
-      "/private",
-      "/secure",
-      "/control",
-      "/member",
-      "/panel",
-      "/system",
-      "/superadmin",
-      "/root",
-      "/app",
-      "/internal",
-    ],
-  },
-  {
-    id: "directory_names",
-    name: "Directory & Folder Names",
-    category: "directories",
-    description:
-      "Typical server subdirectories, static asset storage, test folders, and staging paths.",
-    tags: ["Directories", "Folders", "Recon"],
-    paths: [
-      "/backup/",
-      "/config/",
-      "/database/",
-      "/uploads/",
-      "/files/",
-      "/static/",
-      "/assets/",
-      "/server/",
-      "/includes/",
-      "/logs/",
-      "/temp/",
-      "/tmp/",
-      "/test/",
-      "/testing/",
-      "/dev/",
-      "/development/",
-      "/staging/",
-      "/internal/",
-      "/private/",
-      "/src/",
-      "/data/",
-      "/media/",
-      "/docs/",
-      "/vendor/",
-    ],
-  },
-  {
-    id: "sensitive_files",
-    name: "Sensitive Files & Dotfiles",
-    category: "files",
-    description:
-      "Environment secret files, version control metadata, credentials, and config dotfiles.",
-    tags: ["Secrets", "Dotfiles", "Credentials", "Critical"],
-    paths: [
-      "/.env",
-      "/.env.local",
-      "/.env.production",
-      "/.env.development",
-      "/.env.backup",
-      "/.git/HEAD",
-      "/.git/config",
-      "/.gitignore",
-      "/.svn/entries",
-      "/.gitlab-ci.yml",
-      "/.travis.yml",
-      "/docker-compose.yml",
-      "/Dockerfile",
-      "/config.json",
-      "/settings.json",
-      "/web.config",
-      "/id_rsa",
-      "/id_rsa.pub",
-      "/server.key",
-      "/database.sqlite",
-      "/.bash_history",
-      "/.htpasswd",
-      "/.htaccess",
-    ],
-  },
-  {
-    id: "backup_archives",
-    name: "Database Dumps & Backup Archives",
-    category: "backups",
-    description: "SQL database dumps, compressed site backups, and old configuration files.",
-    tags: ["Backups", "SQL", "Archives", "High"],
-    paths: [
-      "/backup.sql",
-      "/dump.sql",
-      "/db.sql",
-      "/data.sql",
-      "/backup.tar.gz",
-      "/backup.zip",
-      "/site.tar",
-      "/archive.zip",
-      "/db_backup.sql",
-      "/wp-config.php.bak",
-      "/wp-config.php.old",
-      "/index.php.old",
-      "/config.php~",
-      "/settings.php.bak",
-      "/web.config.bak",
-    ],
-  },
-  {
-    id: "api_documentation",
-    name: "API & Specification Endpoints",
-    category: "api",
-    description:
-      "OpenAPI, Swagger specifications, GraphQL explorer endpoints, and developer API routes.",
-    tags: ["API", "Swagger", "OpenAPI", "GraphQL"],
-    paths: [
-      "/swagger.json",
-      "/swagger/v1/swagger.json",
-      "/swagger-ui.html",
-      "/swagger-ui/",
-      "/openapi.json",
-      "/openapi.yaml",
-      "/v2/api-docs",
-      "/v3/api-docs",
-      "/api/swagger",
-      "/api/docs",
-      "/graphql",
-      "/graphiql",
-      "/api/v1",
-      "/api/v2",
-      "/api/health",
-    ],
-  },
-  {
-    id: "debuggers_telemetry",
-    name: "Debuggers, Profilers & Telemetry",
-    category: "debug",
-    description:
-      "PHP diagnostic files, Symfony profilers, Laravel debugbars, and Spring Actuator metrics.",
-    tags: ["Diagnostics", "Profilers", "Metrics", "Spring"],
-    paths: [
-      "/phpinfo.php",
-      "/_profiler/",
-      "/_debugbar/assets/stylesheets",
-      "/telescope/requests",
-      "/elmah.axd",
-      "/metrics",
-      "/actuator",
-      "/actuator/health",
-      "/actuator/env",
-      "/actuator/beans",
-      "/actuator/info",
-      "/actuator/gateway/routes",
-      "/debug",
-      "/trace",
-    ],
-  },
-];
-
 export interface WordlistPreset {
   id: string;
   name: string;
@@ -232,10 +55,14 @@ export const WORDLIST_PRESETS: WordlistPreset[] = [
   },
 ];
 
-export function computeUniquePaths(selectedIds: string[], customPaths: string[] = []): string[] {
+export function computeUniquePaths(
+  wordlists: Pick<WordlistItem, "id" | "paths">[],
+  selectedIds: string[],
+  customPaths: string[] = []
+): string[] {
   const set = new Set<string>();
 
-  for (const wl of BUILTIN_WORDLISTS) {
+  for (const wl of wordlists) {
     if (selectedIds.includes(wl.id)) {
       for (const p of wl.paths) {
         const clean = p.trim();
@@ -271,22 +98,7 @@ async function invokeTauri<T>(cmd: string, args: Record<string, unknown> = {}): 
 }
 
 export async function fetchWordlistsFromBackend(): Promise<WordlistRecord[]> {
-  try {
-    return await invokeTauri<WordlistRecord[]>("get_wordlists");
-  } catch (e) {
-    console.warn("Backend get_wordlists not available, using builtins:", e);
-    return BUILTIN_WORDLISTS.map((w) => ({
-      id: w.id,
-      name: w.name,
-      category: w.category,
-      description: w.description,
-      paths: w.paths,
-      item_count: w.paths.length,
-      is_custom: false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }));
-  }
+  return await invokeTauri<WordlistRecord[]>("get_wordlists");
 }
 
 export async function saveWordlistToBackend(item: WordlistRecord): Promise<WordlistRecord> {
@@ -309,12 +121,7 @@ export async function deleteWordlistFromBackend(id: string): Promise<void> {
 export async function generateDynamicWordlistBackend(
   params: DynamicWordlistParams
 ): Promise<string[]> {
-  try {
-    return await invokeTauri<string[]>("generate_dynamic_wordlist", { params });
-  } catch (e) {
-    console.warn("Backend generate_dynamic_wordlist not available, using local generator:", e);
-    return generateDynamicWordlistClient(params);
-  }
+  return await invokeTauri<string[]>("generate_dynamic_wordlist", { params });
 }
 
 export async function exportWordlistToDisk(filename: string, paths: string[]): Promise<string> {
@@ -328,72 +135,6 @@ export async function exportWordlistToDisk(filename: string, paths: string[]): P
     exportWordlistTxt(paths, filename);
     return filename;
   }
-}
-
-export function generateDynamicWordlistClient(params: DynamicWordlistParams): string[] {
-  const set = new Set<string>();
-  const baseWords =
-    params.base_words && params.base_words.length > 0
-      ? params.base_words
-      : [
-          "admin",
-          "api",
-          "config",
-          "backup",
-          "login",
-          "dashboard",
-          "portal",
-          "user",
-          "auth",
-          "dev",
-          "test",
-          "server",
-        ];
-  const directories =
-    params.directories && params.directories.length > 0 ? params.directories : [""];
-  const prefixes = params.prefixes && params.prefixes.length > 0 ? params.prefixes : [""];
-  const extensions = params.extensions || [];
-
-  for (const word of baseWords) {
-    const cleanWord = word.trim().replace(/^\/+|\/+$/g, "");
-    if (!cleanWord) continue;
-
-    for (const dir of directories) {
-      const cleanDir = dir.trim().replace(/^\/+|\/+$/g, "");
-      const dirPfx = cleanDir ? `${cleanDir}/` : "";
-
-      for (const pfx of prefixes) {
-        const cleanPfx = pfx.trim();
-        const stem = `${dirPfx}${cleanPfx}${cleanWord}`;
-
-        set.add(`/${stem}`);
-
-        for (const ext of extensions) {
-          const cleanExt = ext.trim().replace(/^\.+/, "");
-          if (cleanExt) {
-            set.add(`/${stem}.${cleanExt}`);
-            if (params.include_backups) {
-              set.add(`/${stem}.${cleanExt}.bak`);
-              set.add(`/${stem}.${cleanExt}.old`);
-              set.add(`/${stem}.${cleanExt}~`);
-            }
-          }
-        }
-
-        if (params.include_dotfiles) {
-          set.add(`/.${stem}`);
-          for (const ext of extensions) {
-            const cleanExt = ext.trim().replace(/^\.+/, "");
-            if (cleanExt) {
-              set.add(`/.${stem}.${cleanExt}`);
-            }
-          }
-        }
-      }
-    }
-  }
-
-  return Array.from(set).sort();
 }
 
 export async function getServerPort(): Promise<number> {
