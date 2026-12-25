@@ -503,6 +503,7 @@ mod tests {
             response_time_ms: 120,
             security_score: 75,
             total_findings: findings.len(),
+            suppressed_count: 0,
             critical_count: findings
                 .iter()
                 .filter(|f| f.severity == Severity::Critical)

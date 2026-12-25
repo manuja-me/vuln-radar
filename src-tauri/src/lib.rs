@@ -6,13 +6,14 @@ pub mod sarif;
 pub mod scanner;
 pub mod server;
 pub mod ssrf;
+pub mod triage;
 pub mod wordlists;
 
 use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
     BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanOptions, ScanReport,
-    ScanSummary, WordlistRecord,
+    ScanSummary, TriageRule, TriageStatus, TriageUpdateResult, WordlistRecord,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -28,6 +29,12 @@ pub struct AppState {
 }
 
 const PATH_PROBE_BODY_CAP: usize = 65_536;
+
+enum ProbeOutcome {
+    Result(PathProbeResult),
+    TlsError(String),
+    OtherError,
+}
 
 async fn run_blocking<F, T>(f: F) -> Result<T, String>
 where
@@ -77,24 +84,27 @@ async fn analyze_paths(
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
+    allow_insecure_tls: Option<bool>,
 ) -> Result<Vec<PathProbeResult>, String> {
-    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
+    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
+    let insecure_tls = allow_insecure_tls.unwrap_or(false);
     let base_url = normalize_and_sanitize_target_url(&target_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
 
     let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
         .await
         .map_err(|e| e.to_string())?;
-    let base_client = crate::ssrf::build_pinned_client(&base_target, timeout, None, None, true)
-        .map_err(|e| e.to_string())?;
+    let base_client =
+        crate::ssrf::build_pinned_client(&base_target, timeout, None, None, insecure_tls)
+            .map_err(|e| e.to_string())?;
 
     let request_config = Arc::new(crate::ssrf::SafeRequestConfig {
         timeout,
         user_agent: None,
         custom_headers: reqwest::header::HeaderMap::new(),
         max_redirects: 3,
-        danger_accept_invalid_certs: true,
+        danger_accept_invalid_certs: insecure_tls,
     });
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
@@ -106,9 +116,9 @@ async fn analyze_paths(
         let config_clone = request_config.clone();
         let target_probe_url = build_probe_url(&base_url, &clean_path);
 
+        let base_url_str = base_url.to_string();
         let mut probe_target = base_target.clone();
         probe_target.url = target_probe_url;
-
         tasks.push(tokio::spawn(async move {
             let _permit = sem.acquire().await.ok();
             let start = std::time::Instant::now();
@@ -150,7 +160,7 @@ async fn analyze_paths(
                     };
                     let has_content = content_len > 0 && is_found;
 
-                    Some(PathProbeResult {
+                    ProbeOutcome::Result(PathProbeResult {
                         path: clean_path,
                         status,
                         content_length: content_len,
@@ -161,19 +171,126 @@ async fn analyze_paths(
                         body: None,
                     })
                 }
-                Err(_) => None,
+                Err(crate::ssrf::SsrfFetchError::Transport(err)) => {
+                    if scanner::is_tls_error_message(&err) {
+                        ProbeOutcome::TlsError(scanner::format_tls_error_guidance(
+                            &base_url_str,
+                            &err,
+                        ))
+                    } else {
+                        ProbeOutcome::OtherError
+                    }
+                }
+                Err(crate::ssrf::SsrfFetchError::Policy(_)) => ProbeOutcome::OtherError,
             }
         }));
     }
 
     let mut results = Vec::new();
+    let mut first_tls_error: Option<String> = None;
     for t in tasks {
-        if let Ok(Some(item)) = t.await {
-            results.push(item);
+        if let Ok(outcome) = t.await {
+            match outcome {
+                ProbeOutcome::Result(item) => results.push(item),
+                ProbeOutcome::TlsError(msg) => {
+                    if first_tls_error.is_none() {
+                        first_tls_error = Some(msg);
+                    }
+                }
+                ProbeOutcome::OtherError => {}
+            }
         }
     }
 
-    Ok(results)
+    match (results.is_empty(), first_tls_error) {
+        (true, Some(tls_err)) => Err(tls_err),
+        _ => Ok(results),
+    }
+}
+
+fn apply_saved_triage(db: &Database, report: &mut ScanReport) {
+    if let Ok(rules) = db.get_triage_rules(Some(&report.target_url)) {
+        triage::apply_triage_rules(report, &rules);
+    } else {
+        triage::recalculate_report_metrics(report);
+    }
+}
+
+fn apply_finding_triage_change(
+    db: &Database,
+    scan_id: Option<&str>,
+    target_url: &str,
+    finding_id: &str,
+    scope: &str,
+    status: TriageStatus,
+    note: Option<&str>,
+    evidence_match: Option<&str>,
+) -> Result<TriageUpdateResult, String> {
+    let host_scope = if scope.trim().eq_ignore_ascii_case("global") || scope.trim() == "*" {
+        "*".to_string()
+    } else {
+        triage::normalize_host_scope(target_url)
+    };
+
+    if host_scope.is_empty() {
+        return Err("Target host could not be determined for triage rule.".to_string());
+    }
+
+    let saved_rule = if status == TriageStatus::Open {
+        db.delete_triage_rule_by_key(&host_scope, finding_id, evidence_match)
+            .map_err(|e| e.to_string())?;
+
+        // If user restored to Open at host scope while a global wildcard rule exists,
+        // store a host-level Open override so the finding becomes active on this host.
+        if host_scope != "*" && db.has_global_triage_rule(finding_id).unwrap_or(false) {
+            Some(
+                db.upsert_triage_rule(&host_scope, finding_id, evidence_match, status, note)
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            None
+        }
+    } else {
+        Some(
+            db.upsert_triage_rule(&host_scope, finding_id, evidence_match, status, note)
+                .map_err(|e| e.to_string())?,
+        )
+    };
+
+    let updated_report = if let Some(sid) = scan_id.filter(|s| !s.trim().is_empty()) {
+        if let Some(mut report) = db.get_scan_report(sid).map_err(|e| e.to_string())? {
+            apply_saved_triage(db, &mut report);
+            db.save_scan(&report).map_err(|e| e.to_string())?;
+            Some(report)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok(TriageUpdateResult {
+        rule: saved_rule,
+        report: updated_report,
+    })
+}
+
+fn remove_triage_rule_and_recalculate(
+    db: &Database,
+    rule_id: &str,
+    scan_id: Option<&str>,
+) -> Result<Option<ScanReport>, String> {
+    db.delete_triage_rule(rule_id).map_err(|e| e.to_string())?;
+
+    if let Some(sid) = scan_id.filter(|s| !s.trim().is_empty()) {
+        if let Some(mut report) = db.get_scan_report(sid).map_err(|e| e.to_string())? {
+            apply_saved_triage(db, &mut report);
+            db.save_scan(&report).map_err(|e| e.to_string())?;
+            return Ok(Some(report));
+        }
+    }
+
+    Ok(None)
 }
 
 #[tauri::command]
@@ -181,8 +298,10 @@ async fn fetch_path_body(
     target_url: String,
     path: String,
     timeout_seconds: Option<u64>,
+    allow_insecure_tls: Option<bool>,
 ) -> Result<Option<String>, String> {
-    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
+    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
+    let insecure_tls = allow_insecure_tls.unwrap_or(false);
     let base_url = normalize_and_sanitize_target_url(&target_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&[path])?;
     let clean_path = sanitized_paths
@@ -196,11 +315,16 @@ async fn fetch_path_body(
         user_agent: None,
         custom_headers: reqwest::header::HeaderMap::new(),
         max_redirects: 3,
-        danger_accept_invalid_certs: true,
+        danger_accept_invalid_certs: insecure_tls,
     };
     let validated = crate::ssrf::send_get_with_redirects(&target_probe_url, &request_config)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| match e {
+            crate::ssrf::SsrfFetchError::Transport(err) if scanner::is_tls_error_message(&err) => {
+                scanner::format_tls_error_guidance(target_probe_url.as_str(), &err)
+            }
+            other => other.to_string(),
+        })?;
     let mut resp = validated.response;
 
     let mut body_bytes = Vec::new();
@@ -233,9 +357,10 @@ async fn scan_target(
     let effective_url = target_url
         .or(url)
         .ok_or_else(|| "Target URL cannot be empty.".to_string())?;
-    let report = scanner::run_scan(&effective_url, options).await?;
+    let mut report = scanner::run_scan(&effective_url, options).await?;
     let db = Arc::clone(&state.db);
     let report = tokio::task::spawn_blocking(move || {
+        apply_saved_triage(&db, &mut report);
         let _ = db.save_scan(&report);
         report
     })
@@ -297,8 +422,11 @@ where
             };
 
             let item = match scan_result {
-                Ok(report) => {
+                Ok(mut report) => {
                     let report = match tokio::task::spawn_blocking(move || {
+                        if !report.findings.is_empty() {
+                            apply_saved_triage(&db_clone, &mut report);
+                        }
                         let _ = db_clone.save_scan(&report);
                         report
                     })
@@ -383,12 +511,13 @@ async fn run_watchdog_cycle<F, Fut, E>(
             };
 
             match scan_result {
-                Ok(report) => {
-                    let security_score = report.security_score;
-                    let critical_count = report.critical_count;
+                Ok(mut report) => {
                     let target_id = target.id.clone();
                     let interval_hours = target.interval_hours;
-                    let _ = tokio::task::spawn_blocking(move || {
+                    let report = match tokio::task::spawn_blocking(move || {
+                        if !report.findings.is_empty() {
+                            apply_saved_triage(&db_clone, &mut report);
+                        }
                         let _ = db_clone.save_scan(&report);
                         let completed_at = Utc::now();
                         let next_scan = completed_at + ChronoDuration::hours(interval_hours as i64);
@@ -396,14 +525,21 @@ async fn run_watchdog_cycle<F, Fut, E>(
                             &target_id,
                             &completed_at.to_rfc3339(),
                             &next_scan.to_rfc3339(),
-                            security_score,
+                            report.security_score,
                         );
+                        report
                     })
-                    .await;
+                    .await
+                    {
+                        Ok(report) => report,
+                        Err(_) => return,
+                    };
 
-                    // If previous score was known and score decreased or critical issues found, emit alert
+                    // Emit alert only on unsuppressed critical findings or recalculated score drop
+                    let security_score = report.security_score;
+                    let critical_count = report.critical_count;
                     let previous_score = target.last_score.unwrap_or(security_score);
-                    if security_score < previous_score || critical_count > 0 {
+                    if triage::should_emit_watchdog_alert(target.last_score, &report) {
                         let alert_payload = serde_json::json!({
                             "target_url": target.target_url,
                             "new_score": security_score,
@@ -452,6 +588,56 @@ async fn scan_batch(
         |url, opts| async move { scanner::run_scan(&url, opts).await },
     )
     .await)
+}
+
+#[tauri::command]
+async fn get_triage_rules(
+    state: State<'_, AppState>,
+    host_scope: Option<String>,
+) -> Result<Vec<TriageRule>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || {
+        db.get_triage_rules(host_scope.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_finding_triage(
+    state: State<'_, AppState>,
+    scan_id: Option<String>,
+    target_url: String,
+    finding_id: String,
+    scope: Option<String>,
+    status: TriageStatus,
+    note: Option<String>,
+    evidence_match: Option<String>,
+) -> Result<TriageUpdateResult, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || {
+        apply_finding_triage_change(
+            &db,
+            scan_id.as_deref(),
+            &target_url,
+            &finding_id,
+            scope.as_deref().unwrap_or("host"),
+            status,
+            note.as_deref(),
+            evidence_match.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_triage_rule(
+    state: State<'_, AppState>,
+    id: String,
+    scan_id: Option<String>,
+) -> Result<Option<ScanReport>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || remove_triage_rule_and_recalculate(&db, &id, scan_id.as_deref())).await
 }
 
 #[tauri::command]
@@ -559,12 +745,7 @@ async fn query_dns(domain: String) -> Result<models::DnsSecurityReport, String> 
         return Err("Target domain cannot be empty.".to_string());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let (report, _) = scanner::dns::audit_dns_and_email_security(&client, &clean).await;
+    let (report, _) = scanner::dns::audit_dns_and_email_security(&clean).await;
     Ok(report)
 }
 
@@ -696,18 +877,25 @@ fn get_signature_matrix(layer: u8) -> Result<String, String> {
 
 #[tauri::command]
 fn export_report_markdown(report: ScanReport) -> String {
+    let suppressed_line = if report.suppressed_count > 0 {
+        format!("- **Suppressed Findings**: {}\n", report.suppressed_count)
+    } else {
+        String::new()
+    };
+
     let mut md = format!(
         "# Security Assessment Report: {}\n\n\
         - **Scan Date**: {}\n\
         - **Security Score**: {} / 100\n\
         - **HTTP Status**: {}\n\
         - **Response Time**: {} ms\n\
-        - **Total Findings**: {}\n\
+        - **Active Findings**: {}\n\
           - Critical: {}\n\
           - High: {}\n\
           - Medium: {}\n\
           - Low: {}\n\
-          - Info: {}\n\n",
+          - Info: {}\n\
+        {}\n",
         report.target_url,
         report.scanned_at,
         report.security_score,
@@ -718,7 +906,8 @@ fn export_report_markdown(report: ScanReport) -> String {
         report.high_count,
         report.medium_count,
         report.low_count,
-        report.info_count
+        report.info_count,
+        suppressed_line
     );
 
     if !report.technologies_detected.is_empty() {
@@ -800,6 +989,18 @@ fn export_report_markdown(report: ScanReport) -> String {
 
     md.push_str("## Vulnerability Findings\n\n");
     for (i, f) in report.findings.iter().enumerate() {
+        let triage_badge = match f.triage_status {
+            TriageStatus::Open => String::new(),
+            status => format!(" [{}]", status.display_label().to_uppercase()),
+        };
+        let triage_line = format!("- **Triage Status**: {}\n", f.triage_status.display_label());
+        let note_line = f
+            .triage_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|n| format!("- **Analyst Note**: {}\n", n))
+            .unwrap_or_default();
         let cve_line = f
             .cve_id
             .as_deref()
@@ -823,9 +1024,9 @@ fn export_report_markdown(report: ScanReport) -> String {
         };
 
         md.push_str(&format!(
-            "### {}. [{:?}] {}\n\n\
+            "### {}. [{:?}] {}{}\n\n\
             - **OWASP Category**: {}\n\
-            {}\
+            {}{}{}\
             \n**Description**:\n{}\n\n\
             **Security Impact**:\n{}\n\n\
             **Remediation Guidance**:\n{}\n\n\
@@ -834,7 +1035,10 @@ fn export_report_markdown(report: ScanReport) -> String {
             i + 1,
             f.severity,
             f.title,
+            triage_badge,
             f.owasp_category,
+            triage_line,
+            note_line,
             cve_line,
             f.description,
             f.impact,
@@ -903,7 +1107,13 @@ pub fn run() {
                             bg_db.clone(),
                             due_targets,
                             DEFAULT_WATCHDOG_SCAN_CONCURRENCY,
-                            |url| async move { scanner::run_scan(&url, None).await },
+                            |url| async move {
+                                let monitor_opts = ScanOptions {
+                                    allow_insecure_tls: Some(false),
+                                    ..Default::default()
+                                };
+                                scanner::run_scan(&url, Some(monitor_opts)).await
+                            },
                             move |event, payload| {
                                 let _ = handle.emit(event, payload);
                             },
@@ -996,6 +1206,9 @@ pub fn run() {
             add_monitor,
             delete_monitor,
             toggle_monitor,
+            get_triage_rules,
+            set_finding_triage,
+            delete_triage_rule,
             export_report_markdown,
             export_report_sarif,
             export_fleet_sarif,
@@ -1012,8 +1225,201 @@ pub fn run() {
 }
 
 #[cfg(test)]
+mod triage_integration_tests {
+    use super::*;
+    use crate::models::{Category, Finding, Severity};
+    use std::path::PathBuf;
+
+    fn temp_db_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "vuln_radar_{}_{}.db",
+            name,
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ))
+    }
+
+    fn sample_report(id: &str, url: &str) -> ScanReport {
+        let mut report = ScanReport {
+            id: id.to_string(),
+            target_url: url.to_string(),
+            scanned_at: Utc::now().to_rfc3339(),
+            status_code: 200,
+            response_time_ms: 50,
+            security_score: 100,
+            total_findings: 0,
+            critical_count: 0,
+            high_count: 0,
+            medium_count: 0,
+            low_count: 0,
+            info_count: 0,
+            suppressed_count: 0,
+            findings: vec![
+                Finding::new(
+                    "port-telnet-exposed",
+                    "Telnet Exposed",
+                    Severity::Critical,
+                    Category::PortExposure,
+                    "Telnet port 23 is open",
+                    "Cleartext credentials",
+                    "Disable Telnet",
+                    "A05:2021",
+                )
+                .with_evidence("Port 23/tcp open"),
+                Finding::new(
+                    "missing-csp",
+                    "Missing Content-Security-Policy",
+                    Severity::High,
+                    Category::SecurityHeaders,
+                    "No CSP header",
+                    "XSS risk",
+                    "Configure CSP header",
+                    "A05:2021",
+                ),
+            ],
+            server_info: None,
+            technologies_detected: Vec::new(),
+            response_headers: Vec::new(),
+            subdomains: Vec::new(),
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        };
+        triage::recalculate_report_metrics(&mut report);
+        report
+    }
+
+    #[test]
+    fn test_sqlite_triage_lifecycle_and_live_recalculation() {
+        let path = temp_db_path("lifecycle");
+        let db = Database::new(path.clone()).expect("create db");
+
+        let report = sample_report("scan_1", "https://staging.example.com/app");
+        assert_eq!(report.security_score, 60);
+        assert_eq!(report.critical_count, 1);
+        db.save_scan(&report).expect("save scan");
+
+        // 1. Suppress critical finding as False Positive on host
+        let res = apply_finding_triage_change(
+            &db,
+            Some("scan_1"),
+            "http://STAGING.EXAMPLE.COM:80/other",
+            "port-telnet-exposed",
+            "host",
+            TriageStatus::FalsePositive,
+            Some("Internal lab port"),
+            None,
+        )
+        .expect("suppress finding");
+
+        let updated = res.report.expect("updated report");
+        assert_eq!(updated.security_score, 85);
+        assert_eq!(updated.critical_count, 0);
+        assert_eq!(updated.high_count, 1);
+        assert_eq!(updated.total_findings, 1);
+        assert_eq!(updated.suppressed_count, 1);
+
+        // Verify scans summary row updated in SQLite without re-scan
+        let history = db.get_history().expect("get history");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].security_score, 85);
+        assert_eq!(history[0].critical_count, 0);
+        assert_eq!(history[0].suppressed_count, 1);
+
+        // 2. Subsequent scan on same host automatically inherits rule & suppresses Watchdog alert
+        let mut repeat_scan = sample_report("scan_2", "https://staging.example.com/");
+        apply_saved_triage(&db, &mut repeat_scan);
+        assert_eq!(repeat_scan.security_score, 85);
+        assert_eq!(repeat_scan.critical_count, 0);
+        assert_eq!(repeat_scan.suppressed_count, 1);
+        assert_eq!(
+            repeat_scan.findings[0].triage_status,
+            TriageStatus::FalsePositive
+        );
+        assert_eq!(
+            repeat_scan.findings[0].triage_note.as_deref(),
+            Some("Internal lab port")
+        );
+        assert!(!triage::should_emit_watchdog_alert(Some(85), &repeat_scan));
+
+        // 3. Restoring finding to Open removes suppression and recalculates score
+        let restored = apply_finding_triage_change(
+            &db,
+            Some("scan_1"),
+            "https://staging.example.com",
+            "port-telnet-exposed",
+            "host",
+            TriageStatus::Open,
+            None,
+            None,
+        )
+        .expect("restore finding")
+        .report
+        .expect("restored report");
+
+        assert_eq!(restored.security_score, 60);
+        assert_eq!(restored.critical_count, 1);
+        assert_eq!(restored.suppressed_count, 0);
+        assert!(db.get_triage_rules(None).expect("rules").is_empty());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_delete_rule_recalculates_saved_scan() {
+        let path = temp_db_path("delete_rule");
+        let db = Database::new(path.clone()).expect("create db");
+
+        let report = sample_report("scan_del", "https://example.com");
+        db.save_scan(&report).expect("save scan");
+
+        let res = apply_finding_triage_change(
+            &db,
+            Some("scan_del"),
+            "https://example.com",
+            "missing-csp",
+            "host",
+            TriageStatus::AcceptedRisk,
+            Some("Legacy CMS inline scripts"),
+            None,
+        )
+        .expect("accept risk");
+        let rule_id = res.rule.expect("saved rule").id;
+        assert_eq!(res.report.expect("rep").security_score, 75);
+
+        let after_del = remove_triage_rule_and_recalculate(&db, &rule_id, Some("scan_del"))
+            .expect("delete rule")
+            .expect("recalculated report");
+        assert_eq!(after_del.security_score, 60);
+        assert_eq!(after_del.suppressed_count, 0);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_markdown_export_includes_triage_status_and_notes() {
+        let mut report = sample_report("scan_md", "https://example.com");
+        report.findings[0].triage_status = TriageStatus::FalsePositive;
+        report.findings[0].triage_note = Some("Verified bastion firewall rule".to_string());
+        report.findings[1].triage_status = TriageStatus::AcceptedRisk;
+        report.findings[1].triage_note = Some("Scheduled for Q3 CSP rollout".to_string());
+        triage::recalculate_report_metrics(&mut report);
+
+        let md = export_report_markdown(report);
+        assert!(md.contains("- **Security Score**: 100 / 100"));
+        assert!(md.contains("- **Active Findings**: 0"));
+        assert!(md.contains("- **Suppressed Findings**: 2"));
+        assert!(md.contains("[FALSE POSITIVE]"));
+        assert!(md.contains("- **Triage Status**: False Positive"));
+        assert!(md.contains("- **Analyst Note**: Verified bastion firewall rule"));
+        assert!(md.contains("[ACCEPTED RISK]"));
+        assert!(md.contains("- **Analyst Note**: Scheduled for Q3 CSP rollout"));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scanner::http::test_utils::build_high_ratio_gzip;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -1094,6 +1500,7 @@ mod tests {
             ],
             Some(5),
             Some(4),
+            None,
         )
         .await
         .expect("analyze_paths should succeed");
@@ -1132,6 +1539,140 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_analyze_paths_caps_50mb_plain_and_high_ratio_gzip() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let gzip_payload = Arc::new(build_high_ratio_gzip(
+                b"GZIP_PATH_OK:",
+                b'Z',
+                8 * 1024 * 1024,
+            ));
+
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let gzip_payload = gzip_payload.clone();
+                tokio::spawn(async move {
+                    let mut req_buf = [0u8; 2048];
+                    let n = socket.read(&mut req_buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&req_buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+
+                    match path {
+                        "/plain50m" => {
+                            let total: usize = 50 * 1024 * 1024;
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                total
+                            );
+                            if socket.write_all(header.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            let chunk = vec![b'P'; 16 * 1024];
+                            let mut sent = 0;
+                            while sent < total {
+                                let to_send = (total - sent).min(chunk.len());
+                                if socket.write_all(&chunk[..to_send]).await.is_err() {
+                                    break;
+                                }
+                                sent += to_send;
+                            }
+                        }
+                        "/chunked50m" => {
+                            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                            if socket.write_all(header.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            let chunk_data = vec![b'C'; 16 * 1024];
+                            let chunk_hdr = format!("{:x}\r\n", chunk_data.len());
+                            let total: usize = 50 * 1024 * 1024;
+                            let mut sent = 0;
+                            while sent < total {
+                                if socket.write_all(chunk_hdr.as_bytes()).await.is_err()
+                                    || socket.write_all(&chunk_data).await.is_err()
+                                    || socket.write_all(b"\r\n").await.is_err()
+                                {
+                                    return;
+                                }
+                                sent += chunk_data.len();
+                            }
+                            let _ = socket.write_all(b"0\r\n\r\n").await;
+                        }
+                        "/gzipbomb" => {
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                gzip_payload.len()
+                            );
+                            let _ = socket.write_all(header.as_bytes()).await;
+                            let _ = socket.write_all(&gzip_payload).await;
+                        }
+                        _ => {
+                            let _ = socket
+                                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let base_url = format!("http://{}", addr);
+        let results = analyze_paths(
+            base_url.clone(),
+            vec![
+                "/plain50m".to_string(),
+                "/chunked50m".to_string(),
+                "/gzipbomb".to_string(),
+            ],
+            Some(5),
+            Some(3),
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(results.len(), 3);
+
+        let plain = results.iter().find(|r| r.path == "/plain50m").unwrap();
+        assert_eq!(plain.status, 200);
+        assert!(plain.body.is_none());
+
+        let chunked = results.iter().find(|r| r.path == "/chunked50m").unwrap();
+        assert_eq!(chunked.status, 200);
+        assert_eq!(chunked.content_length, PATH_PROBE_BODY_CAP);
+        assert!(chunked.body.is_none());
+
+        let gzip = results.iter().find(|r| r.path == "/gzipbomb").unwrap();
+        assert_eq!(gzip.status, 200);
+        assert_eq!(gzip.content_length, PATH_PROBE_BODY_CAP);
+        assert!(gzip.body.is_none());
+
+        let plain_body = fetch_path_body(base_url.clone(), "/plain50m".to_string(), Some(5), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(plain_body.len(), PATH_PROBE_BODY_CAP);
+
+        let chunked_body =
+            fetch_path_body(base_url.clone(), "/chunked50m".to_string(), Some(5), None)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(chunked_body.len(), PATH_PROBE_BODY_CAP);
+
+        let gzip_body = fetch_path_body(base_url, "/gzipbomb".to_string(), Some(5), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(gzip_body.len(), PATH_PROBE_BODY_CAP);
+        assert!(gzip_body.starts_with("GZIP_PATH_OK:"));
+    }
+
+    #[tokio::test]
     async fn test_analyze_paths_blocks_redirect_to_imds() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1162,6 +1703,7 @@ mod tests {
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
+            None,
         )
         .await
         .expect("analyze_paths should succeed for explicit loopback target");
@@ -1179,12 +1721,13 @@ mod tests {
         assert_eq!(ok_res.content_length, 5);
         assert!(ok_res.body.is_none());
 
-        let fetched_ok = fetch_path_body(base_url.clone(), "/ok".to_string(), Some(3))
+        let fetched_ok = fetch_path_body(base_url.clone(), "/ok".to_string(), Some(3), None)
             .await
             .expect("fetch_path_body should succeed for legitimate loopback path");
         assert_eq!(fetched_ok.as_deref(), Some("hello"));
 
-        let fetched_imds = fetch_path_body(base_url, "/imds-redirect".to_string(), Some(3)).await;
+        let fetched_imds =
+            fetch_path_body(base_url, "/imds-redirect".to_string(), Some(3), None).await;
         assert!(
             fetched_imds.is_err(),
             "fetch_path_body must block redirect to IMDS"
@@ -1198,6 +1741,7 @@ mod tests {
             vec!["/latest/meta-data".to_string()],
             Some(2),
             Some(2),
+            None,
         )
         .await;
         assert!(res.is_err());
@@ -1246,6 +1790,7 @@ mod tests {
             medium_count: 0,
             low_count: 0,
             info_count: 0,
+            suppressed_count: 0,
             findings: Vec::new(),
             server_info: None,
             technologies_detected: Vec::new(),
@@ -1368,9 +1913,15 @@ mod tests {
         })
         .await;
 
-        let results = analyze_paths(base_url, vec!["/chunked".to_string()], Some(5), Some(1))
-            .await
-            .expect("analyze_paths should succeed");
+        let results = analyze_paths(
+            base_url,
+            vec!["/chunked".to_string()],
+            Some(5),
+            Some(1),
+            None,
+        )
+        .await
+        .expect("analyze_paths should succeed");
 
         server_handle.abort();
 
@@ -1414,25 +1965,25 @@ mod tests {
         })
         .await;
 
-        let large = fetch_path_body(base_url.clone(), "/large".to_string(), Some(5))
+        let large = fetch_path_body(base_url.clone(), "/large".to_string(), Some(5), None)
             .await
             .expect("fetch large body")
             .expect("large body should be Some");
         assert_eq!(large.len(), PATH_PROBE_BODY_CAP);
         assert!(large.bytes().all(|b| b == b'B'));
 
-        let small = fetch_path_body(base_url.clone(), "/small".to_string(), Some(5))
+        let small = fetch_path_body(base_url.clone(), "/small".to_string(), Some(5), None)
             .await
             .expect("fetch small body")
             .expect("small body should be Some");
         assert_eq!(small, "hello-vuln-radar");
 
-        let empty = fetch_path_body(base_url.clone(), "/empty".to_string(), Some(5))
+        let empty = fetch_path_body(base_url.clone(), "/empty".to_string(), Some(5), None)
             .await
             .expect("fetch empty body");
         assert!(empty.is_none());
 
-        let invalid_path = fetch_path_body(base_url, "   ".to_string(), Some(5)).await;
+        let invalid_path = fetch_path_body(base_url, "   ".to_string(), Some(5), None).await;
         assert!(invalid_path.is_err());
 
         server_handle.abort();
@@ -1458,7 +2009,7 @@ mod tests {
         .await;
 
         let paths: Vec<String> = (0..1000).map(|i| format!("/item-{}", i)).collect();
-        let results = analyze_paths(base_url, paths, Some(15), Some(50))
+        let results = analyze_paths(base_url, paths, Some(15), Some(50), None)
             .await
             .expect("benchmark analyze_paths should succeed");
 
