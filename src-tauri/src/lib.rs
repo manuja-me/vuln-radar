@@ -1573,7 +1573,7 @@ mod tests {
         })
         .await;
 
-        let results = analyze_paths(
+        let results = analyze_paths_with_progress(
             base_url,
             vec![
                 "/missing".to_string(),
@@ -1583,6 +1583,7 @@ mod tests {
             Some(5),
             Some(4),
             None,
+            |_| {},
         )
         .await
         .expect("analyze_paths should succeed");
@@ -1998,12 +1999,13 @@ mod tests {
         })
         .await;
 
-        let results = analyze_paths(
+        let results = analyze_paths_with_progress(
             base_url,
             vec!["/chunked".to_string()],
             Some(5),
             Some(1),
             None,
+            |_| {},
         )
         .await
         .expect("analyze_paths should succeed");
@@ -2094,9 +2096,10 @@ mod tests {
         .await;
 
         let paths: Vec<String> = (0..1000).map(|i| format!("/item-{}", i)).collect();
-        let results = analyze_paths(base_url, paths, Some(15), Some(50), None)
-            .await
-            .expect("benchmark analyze_paths should succeed");
+        let results =
+            analyze_paths_with_progress(base_url, paths, Some(15), Some(50), None, |_| {})
+                .await
+                .expect("benchmark analyze_paths should succeed");
 
         server_handle.abort();
 
