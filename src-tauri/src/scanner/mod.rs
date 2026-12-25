@@ -14,7 +14,7 @@ use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::Client;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -22,6 +22,7 @@ use url::Url;
 
 pub const SCAN_CANCELLED_ERR: &str = "Scan cancelled by user.";
 pub type ProgressCallback = Arc<dyn Fn(ScanProgressEvent) + Send + Sync>;
+static SCAN_ID_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn is_local_or_private(host: &str) -> bool {
     let h = host.to_lowercase();
@@ -474,7 +475,8 @@ pub async fn run_scan_with_progress(
 
     let security_score = 100u32.saturating_sub(score_deductions);
     let total_findings = all_findings.len();
-    let scan_id = format!("scan_{}", Utc::now().timestamp_millis());
+    let scan_seq = SCAN_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    let scan_id = format!("scan_{}_{}", Utc::now().timestamp_millis(), scan_seq);
     let port_report_opt = port_scan_enabled.then_some(port_report);
 
     Ok(ScanReport {
