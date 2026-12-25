@@ -1,6 +1,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod db;
+pub mod diff;
 pub mod models;
 pub mod sarif;
 pub mod scanner;
@@ -12,8 +13,9 @@ pub mod wordlists;
 use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
-    BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanOptions, ScanReport,
-    ScanSummary, TriageRule, TriageStatus, TriageUpdateResult, WordlistRecord,
+    BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanDiffReport,
+    ScanOptions, ScanReport, ScanSummary, TriageRule, TriageStatus, TriageUpdateResult,
+    WordlistRecord,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -27,6 +29,8 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub server_port: u16,
 }
+
+const PATH_PROBE_BODY_CAP: usize = 65_536;
 
 enum ProbeOutcome {
     Result(PathProbeResult),
@@ -44,19 +48,7 @@ where
         .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-async fn analyze_paths(
-    target_url: String,
-    paths: Vec<String>,
-    timeout_seconds: Option<u64>,
-    concurrency: Option<usize>,
-    allow_insecure_tls: Option<bool>,
-) -> Result<Vec<PathProbeResult>, String> {
-    const MAX_PATH_PROBE_BODY_BYTES: usize = 64 * 1024;
-    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
-    let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
-    let insecure_tls = allow_insecure_tls.unwrap_or(false);
-
+fn normalize_and_sanitize_target_url(target_url: &str) -> Result<url::Url, String> {
     let trimmed = target_url.trim();
     if trimmed.is_empty() {
         return Err("Target URL cannot be empty.".to_string());
@@ -77,7 +69,29 @@ async fn analyze_paths(
         trimmed.to_string()
     };
 
-    let base_url = crate::server::sanitize_url(&candidate_url)?;
+    crate::server::sanitize_url(&candidate_url).map_err(|e| e.to_string())
+}
+
+fn build_probe_url(base_url: &url::Url, clean_path: &str) -> url::Url {
+    let mut target_probe_url = base_url.clone();
+    let base_prefix = target_probe_url.path().trim_end_matches('/');
+    let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
+    target_probe_url.set_path(&combined_path);
+    target_probe_url
+}
+
+#[tauri::command]
+async fn analyze_paths(
+    target_url: String,
+    paths: Vec<String>,
+    timeout_seconds: Option<u64>,
+    concurrency: Option<usize>,
+    allow_insecure_tls: Option<bool>,
+) -> Result<Vec<PathProbeResult>, String> {
+    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
+    let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
+    let insecure_tls = allow_insecure_tls.unwrap_or(false);
+    let base_url = normalize_and_sanitize_target_url(&target_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
 
     let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
@@ -102,10 +116,7 @@ async fn analyze_paths(
         let sem = semaphore.clone();
         let client_clone = base_client.clone();
         let config_clone = request_config.clone();
-        let mut target_probe_url = base_url.clone();
-        let base_prefix = target_probe_url.path().trim_end_matches('/');
-        let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
-        target_probe_url.set_path(&combined_path);
+        let target_probe_url = build_probe_url(&base_url, &clean_path);
 
         let base_url_str = base_url.to_string();
         let mut probe_target = base_target.clone();
@@ -123,7 +134,7 @@ async fn analyze_paths(
 
             match res {
                 Ok(validated) => {
-                    let resp = validated.response;
+                    let mut resp = validated.response;
                     let status = resp.status().as_u16();
                     let content_type = resp
                         .headers()
@@ -131,20 +142,25 @@ async fn analyze_paths(
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or("")
                         .to_string();
-                    let body_bytes =
-                        scanner::http::read_bounded_bytes(resp, MAX_PATH_PROBE_BODY_BYTES)
-                            .await
-                            .unwrap_or_default();
-                    let content_len = body_bytes.len();
                     let is_found = status != 404 && status != 0;
-                    let has_content = content_len > 0 && is_found;
-                    let body = if has_content {
-                        Some(String::from_utf8(body_bytes).unwrap_or_else(|err| {
-                            String::from_utf8_lossy(err.as_bytes()).into_owned()
-                        }))
+                    let content_len = if !is_found {
+                        resp.content_length()
+                            .and_then(|cl| usize::try_from(cl).ok())
+                            .unwrap_or(0)
+                    } else if let Some(cl) = resp.content_length() {
+                        usize::try_from(cl).unwrap_or(usize::MAX)
                     } else {
-                        None
+                        let mut total = 0usize;
+                        while let Ok(Some(chunk)) = resp.chunk().await {
+                            total = total.saturating_add(chunk.len());
+                            if total >= PATH_PROBE_BODY_CAP {
+                                total = PATH_PROBE_BODY_CAP;
+                                break;
+                            }
+                        }
+                        total
                     };
+                    let has_content = content_len > 0 && is_found;
 
                     ProbeOutcome::Result(PathProbeResult {
                         path: clean_path,
@@ -154,7 +170,7 @@ async fn analyze_paths(
                         response_time_ms: elapsed,
                         has_content,
                         is_found,
-                        body,
+                        body: None,
                     })
                 }
                 Err(crate::ssrf::SsrfFetchError::Transport(err)) => {
@@ -277,6 +293,60 @@ fn remove_triage_rule_and_recalculate(
     }
 
     Ok(None)
+}
+
+#[tauri::command]
+async fn fetch_path_body(
+    target_url: String,
+    path: String,
+    timeout_seconds: Option<u64>,
+    allow_insecure_tls: Option<bool>,
+) -> Result<Option<String>, String> {
+    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
+    let insecure_tls = allow_insecure_tls.unwrap_or(false);
+    let base_url = normalize_and_sanitize_target_url(&target_url)?;
+    let sanitized_paths = crate::server::sanitize_word_list(&[path])?;
+    let clean_path = sanitized_paths
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Invalid path.".to_string())?;
+
+    let target_probe_url = build_probe_url(&base_url, &clean_path);
+    let request_config = crate::ssrf::SafeRequestConfig {
+        timeout,
+        user_agent: None,
+        custom_headers: reqwest::header::HeaderMap::new(),
+        max_redirects: 3,
+        danger_accept_invalid_certs: insecure_tls,
+    };
+    let validated = crate::ssrf::send_get_with_redirects(&target_probe_url, &request_config)
+        .await
+        .map_err(|e| match e {
+            crate::ssrf::SsrfFetchError::Transport(err) if scanner::is_tls_error_message(&err) => {
+                scanner::format_tls_error_guidance(target_probe_url.as_str(), &err)
+            }
+            other => other.to_string(),
+        })?;
+    let mut resp = validated.response;
+
+    let mut body_bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if body_bytes.len() + chunk.len() > PATH_PROBE_BODY_CAP {
+            let remaining = PATH_PROBE_BODY_CAP.saturating_sub(body_bytes.len());
+            body_bytes.extend_from_slice(&chunk[..remaining]);
+            break;
+        }
+        body_bytes.extend_from_slice(&chunk);
+        if body_bytes.len() >= PATH_PROBE_BODY_CAP {
+            break;
+        }
+    }
+
+    if body_bytes.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(String::from_utf8_lossy(&body_bytes).to_string()))
+    }
 }
 
 #[tauri::command]
@@ -444,9 +514,16 @@ async fn run_watchdog_cycle<F, Fut, E>(
 
             match scan_result {
                 Ok(mut report) => {
+                    let target_url = target.target_url.clone();
                     let target_id = target.id.clone();
                     let interval_hours = target.interval_hours;
-                    let report = match tokio::task::spawn_blocking(move || {
+                    let last_score = target.last_score;
+                    let alert_payload = tokio::task::spawn_blocking(move || {
+                        let previous_scan = db_clone
+                            .get_latest_scan_for_target(&target_url)
+                            .ok()
+                            .flatten();
+
                         if !report.findings.is_empty() {
                             apply_saved_triage(&db_clone, &mut report);
                         }
@@ -459,28 +536,29 @@ async fn run_watchdog_cycle<F, Fut, E>(
                             &next_scan.to_rfc3339(),
                             report.security_score,
                         );
-                        report
+
+                        // Emit alert only on unsuppressed critical findings or recalculated score drop
+                        if triage::should_emit_watchdog_alert(last_score, &report) {
+                            diff::build_watchdog_alert_payload(
+                                &target_url,
+                                last_score,
+                                previous_scan.as_ref(),
+                                &report,
+                            )
+                        } else {
+                            None
+                        }
                     })
                     .await
-                    {
-                        Ok(report) => report,
-                        Err(_) => return,
-                    };
+                    .ok()
+                    .flatten();
 
-                    // Emit alert only on unsuppressed critical findings or recalculated score drop
-                    let security_score = report.security_score;
-                    let critical_count = report.critical_count;
-                    let previous_score = target.last_score.unwrap_or(security_score);
-                    if triage::should_emit_watchdog_alert(target.last_score, &report) {
-                        let alert_payload = serde_json::json!({
-                            "target_url": target.target_url,
-                            "new_score": security_score,
-                            "previous_score": previous_score,
-                            "critical_count": critical_count,
-                        });
-                        emit_alert_clone("monitor_alert", &alert_payload);
-                        emit_alert_clone("watchdog_alert", &alert_payload);
-                        emit_alert_clone("watchdog-alert", &alert_payload);
+                    if let Some(alert_payload) = alert_payload {
+                        if let Ok(alert_value) = serde_json::to_value(&alert_payload) {
+                            emit_alert_clone("monitor_alert", &alert_value);
+                            emit_alert_clone("watchdog_alert", &alert_value);
+                            emit_alert_clone("watchdog-alert", &alert_value);
+                        }
                     }
                 }
                 Err(_) => {
@@ -597,6 +675,58 @@ async fn delete_scan(state: State<'_, AppState>, id: String) -> Result<(), Strin
 async fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     let db = Arc::clone(&state.db);
     run_blocking(move || db.clear_all().map_err(|e| e.to_string())).await
+}
+
+fn compare_scans_in_db(
+    db: &Database,
+    baseline_id: &str,
+    target_id: &str,
+) -> Result<ScanDiffReport, String> {
+    if baseline_id.trim().is_empty() || target_id.trim().is_empty() {
+        return Err("Both baseline and target scan IDs are required.".to_string());
+    }
+    if baseline_id == target_id {
+        return Err(
+            "Cannot compare a scan against itself. Select two different snapshots.".to_string(),
+        );
+    }
+
+    let baseline = db
+        .get_scan_report(baseline_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "Baseline scan '{}' was not found. It may have been deleted.",
+                baseline_id
+            )
+        })?;
+
+    let target = db
+        .get_scan_report(target_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "Target scan '{}' was not found. It may have been deleted.",
+                target_id
+            )
+        })?;
+
+    Ok(diff::compare_reports(&baseline, &target))
+}
+
+#[tauri::command]
+async fn compare_scans(
+    state: State<'_, AppState>,
+    baseline_id: String,
+    target_id: String,
+) -> Result<ScanDiffReport, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || compare_scans_in_db(&db, &baseline_id, &target_id)).await
+}
+
+#[tauri::command]
+fn export_diff_markdown(diff_report: ScanDiffReport) -> String {
+    diff::render_diff_markdown(&diff_report)
 }
 
 #[tauri::command]
@@ -1125,6 +1255,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             analyze_paths,
+            fetch_path_body,
             scan_target,
             scan_batch,
             scan_ports,
@@ -1133,6 +1264,8 @@ pub fn run() {
             get_scan_report,
             delete_scan,
             clear_history,
+            compare_scans,
+            export_diff_markdown,
             get_monitors,
             add_monitor,
             delete_monitor,
@@ -1352,6 +1485,7 @@ mod triage_integration_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{Category, Finding, Severity};
     use crate::scanner::http::test_utils::build_high_ratio_gzip;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1359,6 +1493,117 @@ mod tests {
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    async fn spawn_mock_server<F, Fut>(handler: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(String, tokio::net::TcpStream) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock server");
+        let addr = listener.local_addr().expect("local addr");
+        let handler = Arc::new(handler);
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let handler = handler.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("/")
+                        .to_string();
+                    handler(path, stream).await;
+                });
+            }
+        });
+
+        (format!("http://{}", addr), handle)
+    }
+
+    #[tokio::test]
+    async fn test_analyze_paths_skips_404_and_omits_initial_body() {
+        let large_body = "X".repeat(256 * 1024);
+        let body_clone = large_body.clone();
+        let (base_url, server_handle) = spawn_mock_server(move |path, mut stream| {
+            let body = body_clone.clone();
+            async move {
+                let response = match path.as_str() {
+                    "/missing" => format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    ),
+                    "/found" => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    ),
+                    "/empty" => "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string(),
+                    _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string(),
+                };
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        })
+        .await;
+
+        let results = analyze_paths(
+            base_url,
+            vec![
+                "/missing".to_string(),
+                "/found".to_string(),
+                "/empty".to_string(),
+            ],
+            Some(5),
+            Some(4),
+            None,
+        )
+        .await
+        .expect("analyze_paths should succeed");
+
+        server_handle.abort();
+
+        let missing = results
+            .iter()
+            .find(|r| r.path == "/missing")
+            .expect("missing");
+        assert_eq!(missing.status, 404);
+        assert!(!missing.is_found);
+        assert!(!missing.has_content);
+        assert_eq!(missing.content_length, large_body.len());
+        assert!(missing.body.is_none());
+
+        let found = results.iter().find(|r| r.path == "/found").expect("found");
+        assert_eq!(found.status, 200);
+        assert!(found.is_found);
+        assert!(found.has_content);
+        assert_eq!(found.content_length, large_body.len());
+        assert!(found.body.is_none());
+
+        let empty = results.iter().find(|r| r.path == "/empty").expect("empty");
+        assert_eq!(empty.status, 204);
+        assert!(empty.is_found);
+        assert!(!empty.has_content);
+        assert_eq!(empty.content_length, 0);
+        assert!(empty.body.is_none());
+
+        let serialized = serde_json::to_string(&results).expect("serialize results");
+        assert!(
+            !serialized.contains("\"body\""),
+            "None body should be omitted from IPC JSON payload"
+        );
+    }
 
     #[tokio::test]
     async fn test_analyze_paths_caps_50mb_plain_and_high_ratio_gzip() {
@@ -1442,8 +1687,9 @@ mod tests {
             }
         });
 
+        let base_url = format!("http://{}", addr);
         let results = analyze_paths(
-            format!("http://{}", addr),
+            base_url.clone(),
             vec![
                 "/plain50m".to_string(),
                 "/chunked50m".to_string(),
@@ -1460,17 +1706,37 @@ mod tests {
 
         let plain = results.iter().find(|r| r.path == "/plain50m").unwrap();
         assert_eq!(plain.status, 200);
-        assert!(plain.content_length <= 64 * 1024);
+        assert!(plain.body.is_none());
 
         let chunked = results.iter().find(|r| r.path == "/chunked50m").unwrap();
         assert_eq!(chunked.status, 200);
-        assert_eq!(chunked.content_length, 64 * 1024);
-        assert_eq!(chunked.body.as_ref().unwrap().len(), 64 * 1024);
+        assert_eq!(chunked.content_length, PATH_PROBE_BODY_CAP);
+        assert!(chunked.body.is_none());
 
         let gzip = results.iter().find(|r| r.path == "/gzipbomb").unwrap();
         assert_eq!(gzip.status, 200);
-        assert_eq!(gzip.content_length, 64 * 1024);
-        assert!(gzip.body.as_ref().unwrap().starts_with("GZIP_PATH_OK:"));
+        assert_eq!(gzip.content_length, PATH_PROBE_BODY_CAP);
+        assert!(gzip.body.is_none());
+
+        let plain_body = fetch_path_body(base_url.clone(), "/plain50m".to_string(), Some(5), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(plain_body.len(), PATH_PROBE_BODY_CAP);
+
+        let chunked_body =
+            fetch_path_body(base_url.clone(), "/chunked50m".to_string(), Some(5), None)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(chunked_body.len(), PATH_PROBE_BODY_CAP);
+
+        let gzip_body = fetch_path_body(base_url, "/gzipbomb".to_string(), Some(5), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(gzip_body.len(), PATH_PROBE_BODY_CAP);
+        assert!(gzip_body.starts_with("GZIP_PATH_OK:"));
     }
 
     #[tokio::test]
@@ -1498,8 +1764,9 @@ mod tests {
             }
         });
 
+        let base_url = format!("http://127.0.0.1:{}", port);
         let results = analyze_paths(
-            format!("http://127.0.0.1:{}", port),
+            base_url.clone(),
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
@@ -1517,7 +1784,21 @@ mod tests {
             .find(|r| r.path == "/ok")
             .expect("Legitimate loopback path should still succeed");
         assert_eq!(ok_res.status, 200);
-        assert_eq!(ok_res.body.as_deref(), Some("hello"));
+        assert!(ok_res.has_content);
+        assert_eq!(ok_res.content_length, 5);
+        assert!(ok_res.body.is_none());
+
+        let fetched_ok = fetch_path_body(base_url.clone(), "/ok".to_string(), Some(3), None)
+            .await
+            .expect("fetch_path_body should succeed for legitimate loopback path");
+        assert_eq!(fetched_ok.as_deref(), Some("hello"));
+
+        let fetched_imds =
+            fetch_path_body(base_url, "/imds-redirect".to_string(), Some(3), None).await;
+        assert!(
+            fetched_imds.is_err(),
+            "fetch_path_body must block redirect to IMDS"
+        );
     }
 
     #[tokio::test]
@@ -1562,6 +1843,49 @@ mod tests {
         }
     }
 
+    fn make_test_report(id: &str, score: u32, findings: Vec<Finding>) -> ScanReport {
+        ScanReport {
+            id: id.to_string(),
+            target_url: "https://example.com".to_string(),
+            scanned_at: "2026-12-01T00:00:00Z".to_string(),
+            status_code: 200,
+            response_time_ms: 80,
+            security_score: score,
+            security_grade: models::grade_for_score(score).to_string(),
+            severity_deductions: None,
+            total_findings: findings.len(),
+            critical_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Critical)
+                .count(),
+            high_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::High)
+                .count(),
+            medium_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Medium)
+                .count(),
+            low_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Low)
+                .count(),
+            info_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Info)
+                .count(),
+            suppressed_count: 0,
+            findings,
+            server_info: None,
+            technologies_detected: vec![],
+            response_headers: vec![],
+            subdomains: vec![],
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        }
+    }
+
     fn mock_report(id: &str, target_url: &str, score: u32, critical_count: usize) -> ScanReport {
         ScanReport {
             id: id.to_string(),
@@ -1588,6 +1912,41 @@ mod tests {
             endpoint_report: None,
             port_report: None,
         }
+    }
+
+    #[test]
+    fn test_compare_scans_in_db_guards_and_success() {
+        let temp_db = TempDb::new("compare_test");
+        let db = &temp_db.db;
+
+        let f1 = Finding::new(
+            "hdr-1",
+            "Missing CSP",
+            Severity::High,
+            Category::SecurityHeaders,
+            "Desc",
+            "Impact",
+            "Fix",
+            "A05",
+        );
+        db.save_scan(&make_test_report("scan_a", 75, vec![f1]))
+            .unwrap();
+        db.save_scan(&make_test_report("scan_b", 100, vec![]))
+            .unwrap();
+
+        // Self-comparison rejected
+        let self_err = compare_scans_in_db(db, "scan_a", "scan_a").unwrap_err();
+        assert!(self_err.contains("Cannot compare a scan against itself"));
+
+        // Missing snapshot rejected
+        let missing_err = compare_scans_in_db(db, "scan_missing", "scan_b").unwrap_err();
+        assert!(missing_err.contains("Baseline scan 'scan_missing' was not found"));
+
+        // Valid comparison succeeds
+        let diff = compare_scans_in_db(db, "scan_a", "scan_b").unwrap();
+        assert_eq!(diff.score_delta, 25);
+        assert_eq!(diff.resolved_findings.len(), 1);
+        assert_eq!(diff.added_findings.len(), 0);
     }
 
     #[tokio::test]
@@ -1672,6 +2031,150 @@ mod tests {
             max_bound.load(Ordering::SeqCst) >= 2,
             "Expected concurrent execution, max observed was {}",
             max_bound.load(Ordering::SeqCst)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_analyze_paths_caps_chunked_stream_at_64kib() {
+        let chunks_sent = Arc::new(AtomicUsize::new(0));
+        let chunks_sent_clone = chunks_sent.clone();
+
+        let (base_url, server_handle) = spawn_mock_server(move |_path, mut stream| {
+            let chunks_sent = chunks_sent_clone.clone();
+            async move {
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                if stream.write_all(header.as_bytes()).await.is_err() {
+                    return;
+                }
+                let chunk_data = "A".repeat(16 * 1024);
+                let chunk_frame = format!("{:x}\r\n{}\r\n", chunk_data.len(), chunk_data);
+                for _ in 0..16 {
+                    if stream.write_all(chunk_frame.as_bytes()).await.is_err() {
+                        break;
+                    }
+                    chunks_sent.fetch_add(1, Ordering::Relaxed);
+                }
+                let _ = stream.write_all(b"0\r\n\r\n").await;
+                let _ = stream.shutdown().await;
+            }
+        })
+        .await;
+
+        let results = analyze_paths(
+            base_url,
+            vec!["/chunked".to_string()],
+            Some(5),
+            Some(1),
+            None,
+        )
+        .await
+        .expect("analyze_paths should succeed");
+
+        server_handle.abort();
+
+        assert_eq!(results.len(), 1);
+        let item = &results[0];
+        assert_eq!(item.status, 200);
+        assert!(item.is_found);
+        assert!(item.has_content);
+        assert_eq!(item.content_length, PATH_PROBE_BODY_CAP);
+        assert!(item.body.is_none());
+        assert!(chunks_sent.load(Ordering::Relaxed) >= 4);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_path_body_truncates_at_64kib_and_handles_empty() {
+        let large_body = "B".repeat(128 * 1024);
+        let small_body = "hello-vuln-radar".to_string();
+        let (base_url, server_handle) = spawn_mock_server(move |path, mut stream| {
+            let large_body = large_body.clone();
+            let small_body = small_body.clone();
+            async move {
+                let response = match path.as_str() {
+                    "/large" => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        large_body.len(),
+                        large_body
+                    ),
+                    "/small" => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        small_body.len(),
+                        small_body
+                    ),
+                    "/empty" => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string(),
+                    _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string(),
+                };
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        })
+        .await;
+
+        let large = fetch_path_body(base_url.clone(), "/large".to_string(), Some(5), None)
+            .await
+            .expect("fetch large body")
+            .expect("large body should be Some");
+        assert_eq!(large.len(), PATH_PROBE_BODY_CAP);
+        assert!(large.bytes().all(|b| b == b'B'));
+
+        let small = fetch_path_body(base_url.clone(), "/small".to_string(), Some(5), None)
+            .await
+            .expect("fetch small body")
+            .expect("small body should be Some");
+        assert_eq!(small, "hello-vuln-radar");
+
+        let empty = fetch_path_body(base_url.clone(), "/empty".to_string(), Some(5), None)
+            .await
+            .expect("fetch empty body");
+        assert!(empty.is_none());
+
+        let invalid_path = fetch_path_body(base_url, "   ".to_string(), Some(5), None).await;
+        assert!(invalid_path.is_err());
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_analyze_paths_benchmark_1000_large_responses_bounded_ipc_payload() {
+        let payload = Arc::new("Z".repeat(256 * 1024));
+        let payload_clone = payload.clone();
+        let (base_url, server_handle) = spawn_mock_server(move |_path, mut stream| {
+            let payload = payload_clone.clone();
+            async move {
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                if stream.write_all(headers.as_bytes()).await.is_ok() {
+                    let _ = stream.write_all(payload.as_bytes()).await;
+                }
+                let _ = stream.shutdown().await;
+            }
+        })
+        .await;
+
+        let paths: Vec<String> = (0..1000).map(|i| format!("/item-{}", i)).collect();
+        let results = analyze_paths(base_url, paths, Some(15), Some(50), None)
+            .await
+            .expect("benchmark analyze_paths should succeed");
+
+        server_handle.abort();
+
+        assert_eq!(results.len(), 1000);
+        assert!(results.iter().all(|r| r.status == 200
+            && r.is_found
+            && r.has_content
+            && r.content_length == 256 * 1024
+            && r.body.is_none()));
+
+        let ipc_json = serde_json::to_vec(&results).expect("serialize benchmark results");
+        // Without lazy bodies, 1,000 * 64 KiB would be > 64 MiB; with lazy bodies it is ~160 KiB.
+        assert!(
+            ipc_json.len() < 512 * 1024,
+            "IPC payload should stay under 512 KiB, got {} bytes",
+            ipc_json.len()
         );
     }
 

@@ -56,6 +56,11 @@ impl Database {
         )?;
 
         conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_scans_target_scanned_at ON scans (target_url, scanned_at DESC)",
+            [],
+        )?;
+
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS monitors (
                 id TEXT PRIMARY KEY,
                 target_url TEXT NOT NULL,
@@ -207,6 +212,17 @@ impl Database {
             let conn = self.conn.lock().unwrap();
             let mut stmt = conn.prepare("SELECT report_json FROM scans WHERE id = ?1")?;
             stmt.query_row(params![scan_id], |r| r.get(0)).ok()
+        };
+        Ok(json_str.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub fn get_latest_scan_for_target(&self, target_url: &str) -> Result<Option<ScanReport>> {
+        let json_str: Option<String> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT report_json FROM scans WHERE target_url = ?1 ORDER BY scanned_at DESC LIMIT 1",
+            )?;
+            stmt.query_row(params![target_url], |r| r.get(0)).ok()
         };
         Ok(json_str.and_then(|s| serde_json::from_str(&s).ok()))
     }
@@ -611,6 +627,34 @@ mod tests {
         let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 
+    fn sample_report(id: &str, url: &str, scanned_at: &str, score: u32) -> ScanReport {
+        ScanReport {
+            id: id.to_string(),
+            target_url: url.to_string(),
+            scanned_at: scanned_at.to_string(),
+            status_code: 200,
+            response_time_ms: 100,
+            security_score: score,
+            security_grade: crate::models::grade_for_score(score).to_string(),
+            severity_deductions: None,
+            total_findings: 0,
+            critical_count: 0,
+            high_count: 0,
+            medium_count: 0,
+            low_count: 0,
+            info_count: 0,
+            suppressed_count: 0,
+            findings: vec![],
+            server_info: None,
+            technologies_detected: vec![],
+            response_headers: vec![],
+            subdomains: vec![],
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        }
+    }
+
     fn sample_large_report(id: &str) -> ScanReport {
         let findings: Vec<Finding> = (0..200)
             .map(|i| {
@@ -652,6 +696,50 @@ mod tests {
             endpoint_report: None,
             port_report: None,
         }
+    }
+
+    #[test]
+    fn test_get_latest_scan_for_target_returns_most_recent() {
+        let db_path = temp_db_path("latest_target");
+        cleanup_db_files(&db_path);
+        let db = Database::new(db_path.clone()).expect("Failed to create test DB");
+
+        db.save_scan(&sample_report(
+            "s1",
+            "https://example.com",
+            "2026-12-01T10:00:00Z",
+            80,
+        ))
+        .unwrap();
+        db.save_scan(&sample_report(
+            "s2",
+            "https://example.com",
+            "2026-12-02T10:00:00Z",
+            70,
+        ))
+        .unwrap();
+        db.save_scan(&sample_report(
+            "s3",
+            "https://other.example.com",
+            "2026-12-03T10:00:00Z",
+            95,
+        ))
+        .unwrap();
+
+        let latest = db
+            .get_latest_scan_for_target("https://example.com")
+            .unwrap()
+            .expect("Expected latest scan");
+        assert_eq!(latest.id, "s2");
+        assert_eq!(latest.security_score, 70);
+
+        let missing = db
+            .get_latest_scan_for_target("https://unknown.example.com")
+            .unwrap();
+        assert!(missing.is_none());
+
+        drop(db);
+        cleanup_db_files(&db_path);
     }
 
     fn sample_10k_wordlist(id: &str) -> WordlistRecord {
