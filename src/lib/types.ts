@@ -1,5 +1,13 @@
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
 
+export const SEVERITY_DEDUCTIONS: Record<Severity, number> = {
+  critical: 25,
+  high: 15,
+  medium: 8,
+  low: 3,
+  info: 1,
+};
+
 export type Category =
   | "security_headers"
   | "cookie_security"
@@ -13,6 +21,25 @@ export type Category =
   | "endpoint_exposure"
   | "port_exposure"
   | "rce_risk";
+
+export const CATEGORY_LABELS: Record<Category, string> = {
+  security_headers: "Security Headers",
+  cookie_security: "Cookie Security",
+  vulnerable_dependency: "Vulnerable Dependencies",
+  information_disclosure: "Information Disclosure",
+  tls_ssl: "TLS / SSL",
+  cors_misconfiguration: "CORS Misconfiguration",
+  insecure_form: "Insecure Forms",
+  dom_security: "DOM Security",
+  dns_email_security: "DNS & Email Security",
+  endpoint_exposure: "Endpoint Exposure",
+  port_exposure: "Port Exposure",
+  rce_risk: "RCE Risk",
+};
+
+export const CATEGORY_OPTIONS: { value: Category; label: string }[] = (
+  Object.entries(CATEGORY_LABELS) as [Category, string][]
+).map(([value, label]) => ({ value, label }));
 
 export interface Finding {
   id: string;
