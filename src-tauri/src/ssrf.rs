@@ -283,7 +283,7 @@ impl Default for SafeRequestConfig {
             user_agent: None,
             custom_headers: HeaderMap::new(),
             max_redirects: 5,
-            danger_accept_invalid_certs: true,
+            danger_accept_invalid_certs: false,
         }
     }
 }
@@ -307,8 +307,11 @@ pub fn build_pinned_client(
 ) -> Result<Client, SsrfFetchError> {
     let mut builder = Client::builder()
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .danger_accept_invalid_certs(danger_accept_invalid_certs);
+        .redirect(reqwest::redirect::Policy::none());
+
+    if danger_accept_invalid_certs {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
 
     if let Some(ua) = user_agent {
         builder = builder.user_agent(ua);
@@ -390,7 +393,7 @@ pub async fn send_get_with_prevalidated_initial(
             .headers(active_headers.clone())
             .send()
             .await
-            .map_err(|e| SsrfFetchError::Transport(e.to_string()))?;
+            .map_err(|e| SsrfFetchError::Transport(crate::scanner::format_error_chain(&e)))?;
 
         if !is_redirect_status(resp.status()) {
             return Ok(ValidatedResponse {

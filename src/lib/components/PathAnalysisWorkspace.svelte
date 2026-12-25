@@ -86,6 +86,7 @@
   let filterQuery = $state<string>("");
   let concurrency = $state<number>(20);
   let timeoutMs = $state<number>(2500);
+  let allowInsecureTls = $state<boolean>(false);
   let copiedPath = $state<string | null>(null);
   let copiedContentPath = $state<string | null>(null);
   let expandedPaths = $state<Record<string, boolean>>({});
@@ -272,15 +273,21 @@
         paths: parsedPaths,
         concurrency: Number(concurrency) || 20,
         timeoutSeconds: Math.ceil(Number(timeoutMs) / 1000) || 5,
+        allowInsecureTls,
       });
       results = probeResults;
       completedProbes = totalProbes;
     } catch (e: any) {
-      console.warn("Backend analyze_paths failed, falling back to client fetch:", e);
-      analysisError = typeof e === "string" ? e : e?.message || "Path probe execution failed.";
-      try {
-        await clientSideFallbackScan(url, parsedPaths);
-      } catch {}
+      const errMsg = typeof e === "string" ? e : e?.message || "Path probe execution failed.";
+      analysisError = errMsg;
+      if (errMsg.toLowerCase().includes("tls certificate")) {
+        console.warn("Backend analyze_paths rejected untrusted TLS certificate:", e);
+      } else {
+        console.warn("Backend analyze_paths failed, falling back to client fetch:", e);
+        try {
+          await clientSideFallbackScan(url, parsedPaths);
+        } catch {}
+      }
     } finally {
       cleanupProgressListener();
       isAnalyzing = false;
@@ -803,8 +810,38 @@
             </button>
           {/each}
         </div>
+
+        <!-- Scoped Insecure TLS Opt-In -->
+        <label
+          class="flex items-center gap-1.5 px-2 py-1 rounded border cursor-pointer select-none transition-colors {allowInsecureTls
+            ? 'bg-error/10 border-error/50 text-error font-bold'
+            : 'bg-surface-container-lowest border-surface-container-high text-outline hover:text-on-surface'}"
+          title="Allow invalid or self-signed TLS certificates for path probes against this target only"
+        >
+          <input
+            id="paths-allow-insecure-tls"
+            type="checkbox"
+            bind:checked={allowInsecureTls}
+            class="rounded text-error focus:ring-0 cursor-pointer"
+          />
+          <span class="uppercase text-[10px]">Insecure TLS</span>
+        </label>
       </div>
     </div>
+
+    {#if allowInsecureTls}
+      <div
+        role="alert"
+        class="p-2.5 bg-error/10 border border-error/40 rounded flex items-start gap-2 text-xs font-mono text-error animate-fade-in"
+      >
+        <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+        <p class="text-[11px] leading-relaxed">
+          <span class="font-bold uppercase">Insecure TLS Enabled:</span>
+          Path probes will bypass TLS certificate verification for this target. Enable only for trusted
+          local or self-signed staging services.
+        </p>
+      </div>
+    {/if}
 
     <!-- Active Scan Dynamic Bar -->
     <div

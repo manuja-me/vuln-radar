@@ -10,6 +10,7 @@
     Plus,
     Trash2,
     RotateCw,
+    AlertTriangle,
     ShieldCheck,
     Sparkles,
     ExternalLink,
@@ -86,6 +87,7 @@
   let userAgentInput = $state("");
   let timeoutSeconds = $state(15);
   let includeSubdomains = $state<boolean>(true);
+  let allowInsecureTls = $state<boolean>(false);
   let wordlistConfig = $state<WordlistConfig>({
     selectedIds: [...DEFAULT_WORDLIST_CONFIG.selectedIds],
     customPaths: [...DEFAULT_WORDLIST_CONFIG.customPaths],
@@ -100,6 +102,7 @@
     userAgentInput = opts?.user_agent || "";
     timeoutSeconds = opts?.timeout_seconds ?? 15;
     includeSubdomains = opts?.include_subdomains ?? true;
+    allowInsecureTls = opts?.allow_insecure_tls ?? false;
     wordlistConfig = opts?.wordlist_config
       ? {
           selectedIds: [...opts.wordlist_config.selectedIds],
@@ -132,6 +135,7 @@
     ua: string,
     timeout: number,
     subdomains: boolean,
+    insecureTls: boolean,
     wl: WordlistConfig
   ): string {
     return JSON.stringify({
@@ -139,6 +143,7 @@
       ua: ua.trim(),
       timeout: Number(timeout) || 15,
       subdomains,
+      insecureTls,
       selectedIds: [...wl.selectedIds].sort(),
       customPaths: [...wl.customPaths],
       activePreset: wl.activePreset,
@@ -151,6 +156,7 @@
       options?.user_agent ?? "",
       options?.timeout_seconds ?? 15,
       options?.include_subdomains ?? true,
+      options?.allow_insecure_tls ?? false,
       options?.wordlist_config ?? DEFAULT_WORDLIST_CONFIG
     )
   );
@@ -161,6 +167,7 @@
       userAgentInput,
       timeoutSeconds,
       includeSubdomains,
+      allowInsecureTls,
       wordlistConfig
     )
   );
@@ -222,6 +229,7 @@
       user_agent: userAgentInput.trim() ? userAgentInput.trim() : undefined,
       timeout_seconds: Number(timeoutSeconds) || 15,
       include_subdomains: includeSubdomains,
+      allow_insecure_tls: allowInsecureTls,
       wordlist_config: {
         selectedIds: [...wordlistConfig.selectedIds],
         customPaths: [...wordlistConfig.customPaths],
@@ -237,7 +245,8 @@
       headerRows.filter((r) => r.key.trim().length > 0).length > 0 ||
       userAgentInput.trim() ||
       timeoutSeconds !== 15 ||
-      includeSubdomains === false
+      includeSubdomains === false ||
+      allowInsecureTls === true
     )
   );
 
@@ -520,6 +529,55 @@
                   </span>
                 </label>
               </div>
+            </div>
+
+            <!-- TLS Verification Control -->
+            <div class="space-y-2.5 pt-2 border-t border-surface-container-high">
+              <span class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
+                TLS Certificate Verification
+              </span>
+              <label
+                class="flex items-start gap-2.5 p-3 bg-surface-container rounded border cursor-pointer transition-colors {allowInsecureTls
+                  ? 'border-error/50 bg-error/5'
+                  : 'border-surface-container-high hover:bg-surface-container-highest'}"
+              >
+                <input
+                  id="settings-allow-insecure-tls"
+                  type="checkbox"
+                  bind:checked={allowInsecureTls}
+                  class="mt-0.5 rounded text-error focus:ring-0 cursor-pointer"
+                />
+                <div class="space-y-0.5">
+                  <span class="text-xs font-mono font-bold uppercase text-on-surface">
+                    Allow Insecure TLS (Self-Signed / Unverified Certificates)
+                  </span>
+                  <p class="text-[11px] font-mono text-outline">
+                    Off by default. Enable only when auditing a trusted local or internal staging
+                    target with a self-signed certificate.
+                  </p>
+                </div>
+              </label>
+
+              {#if allowInsecureTls}
+                <div
+                  role="alert"
+                  class="p-3 bg-error/10 border border-error/40 rounded flex items-start gap-2.5 text-xs font-mono text-error animate-fade-in"
+                >
+                  <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+                  <div class="space-y-1">
+                    <div class="font-bold uppercase tracking-wider">
+                      Warning: TLS Certificate Verification Disabled for Target
+                    </div>
+                    <p class="text-[11px] text-on-surface-variant leading-relaxed">
+                      Requests to the scan target will accept invalid, expired, or self-signed
+                      certificates. Custom headers and auth tokens sent to the target could be
+                      intercepted on untrusted networks. Third-party recon requests (subdomains and
+                      DNS-over-HTTPS) always enforce strict TLS verification and never receive
+                      custom headers.
+                    </p>
+                  </div>
+                </div>
+              {/if}
             </div>
 
             <!-- Endpoint Discovery Wordlist Presets -->
