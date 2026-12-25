@@ -1,6 +1,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod db;
+pub mod diff;
 pub mod models;
 pub mod sarif;
 pub mod scanner;
@@ -13,8 +14,8 @@ use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
     BatchScanItem, BatchScanProgressEvent, DynamicWordlistParams, MonitorTarget,
-    PathAnalysisProgressEvent, PathProbeResult, ScanOptions, ScanReport, ScanSummary, TriageRule,
-    TriageStatus, TriageUpdateResult, WordlistRecord,
+    PathAnalysisProgressEvent, PathProbeResult, ScanDiffReport, ScanOptions, ScanReport,
+    ScanSummary, TriageRule, TriageStatus, TriageUpdateResult, WordlistRecord,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -590,9 +591,16 @@ async fn run_watchdog_cycle<F, Fut, E>(
 
             match scan_result {
                 Ok(mut report) => {
+                    let target_url = target.target_url.clone();
                     let target_id = target.id.clone();
                     let interval_hours = target.interval_hours;
-                    let report = match tokio::task::spawn_blocking(move || {
+                    let last_score = target.last_score;
+                    let alert_payload = tokio::task::spawn_blocking(move || {
+                        let previous_scan = db_clone
+                            .get_latest_scan_for_target(&target_url)
+                            .ok()
+                            .flatten();
+
                         if !report.findings.is_empty() {
                             apply_saved_triage(&db_clone, &mut report);
                         }
@@ -605,28 +613,29 @@ async fn run_watchdog_cycle<F, Fut, E>(
                             &next_scan.to_rfc3339(),
                             report.security_score,
                         );
-                        report
+
+                        // Emit alert only on unsuppressed critical findings or recalculated score drop
+                        if triage::should_emit_watchdog_alert(last_score, &report) {
+                            diff::build_watchdog_alert_payload(
+                                &target_url,
+                                last_score,
+                                previous_scan.as_ref(),
+                                &report,
+                            )
+                        } else {
+                            None
+                        }
                     })
                     .await
-                    {
-                        Ok(report) => report,
-                        Err(_) => return,
-                    };
+                    .ok()
+                    .flatten();
 
-                    // Emit alert only on unsuppressed critical findings or recalculated score drop
-                    let security_score = report.security_score;
-                    let critical_count = report.critical_count;
-                    let previous_score = target.last_score.unwrap_or(security_score);
-                    if triage::should_emit_watchdog_alert(target.last_score, &report) {
-                        let alert_payload = serde_json::json!({
-                            "target_url": target.target_url,
-                            "new_score": security_score,
-                            "previous_score": previous_score,
-                            "critical_count": critical_count,
-                        });
-                        emit_alert_clone("monitor_alert", &alert_payload);
-                        emit_alert_clone("watchdog_alert", &alert_payload);
-                        emit_alert_clone("watchdog-alert", &alert_payload);
+                    if let Some(alert_payload) = alert_payload {
+                        if let Ok(alert_value) = serde_json::to_value(&alert_payload) {
+                            emit_alert_clone("monitor_alert", &alert_value);
+                            emit_alert_clone("watchdog_alert", &alert_value);
+                            emit_alert_clone("watchdog-alert", &alert_value);
+                        }
                     }
                 }
                 Err(_) => {
@@ -747,6 +756,58 @@ async fn delete_scan(state: State<'_, AppState>, id: String) -> Result<(), Strin
 async fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     let db = Arc::clone(&state.db);
     run_blocking(move || db.clear_all().map_err(|e| e.to_string())).await
+}
+
+fn compare_scans_in_db(
+    db: &Database,
+    baseline_id: &str,
+    target_id: &str,
+) -> Result<ScanDiffReport, String> {
+    if baseline_id.trim().is_empty() || target_id.trim().is_empty() {
+        return Err("Both baseline and target scan IDs are required.".to_string());
+    }
+    if baseline_id == target_id {
+        return Err(
+            "Cannot compare a scan against itself. Select two different snapshots.".to_string(),
+        );
+    }
+
+    let baseline = db
+        .get_scan_report(baseline_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "Baseline scan '{}' was not found. It may have been deleted.",
+                baseline_id
+            )
+        })?;
+
+    let target = db
+        .get_scan_report(target_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "Target scan '{}' was not found. It may have been deleted.",
+                target_id
+            )
+        })?;
+
+    Ok(diff::compare_reports(&baseline, &target))
+}
+
+#[tauri::command]
+async fn compare_scans(
+    state: State<'_, AppState>,
+    baseline_id: String,
+    target_id: String,
+) -> Result<ScanDiffReport, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || compare_scans_in_db(&db, &baseline_id, &target_id)).await
+}
+
+#[tauri::command]
+fn export_diff_markdown(diff_report: ScanDiffReport) -> String {
+    diff::render_diff_markdown(&diff_report)
 }
 
 #[tauri::command]
@@ -1284,6 +1345,8 @@ pub fn run() {
             get_scan_report,
             delete_scan,
             clear_history,
+            compare_scans,
+            export_diff_markdown,
             get_monitors,
             add_monitor,
             delete_monitor,
@@ -1501,6 +1564,7 @@ mod triage_integration_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{Category, Finding, Severity};
     use crate::scanner::http::test_utils::build_high_ratio_gzip;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1862,6 +1926,47 @@ mod tests {
         }
     }
 
+    fn make_test_report(id: &str, score: u32, findings: Vec<Finding>) -> ScanReport {
+        ScanReport {
+            id: id.to_string(),
+            target_url: "https://example.com".to_string(),
+            scanned_at: "2026-12-01T00:00:00Z".to_string(),
+            status_code: 200,
+            response_time_ms: 80,
+            security_score: score,
+            total_findings: findings.len(),
+            critical_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Critical)
+                .count(),
+            high_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::High)
+                .count(),
+            medium_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Medium)
+                .count(),
+            low_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Low)
+                .count(),
+            info_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Info)
+                .count(),
+            suppressed_count: 0,
+            findings,
+            server_info: None,
+            technologies_detected: vec![],
+            response_headers: vec![],
+            subdomains: vec![],
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        }
+    }
+
     fn mock_report(id: &str, target_url: &str, score: u32, critical_count: usize) -> ScanReport {
         ScanReport {
             id: id.to_string(),
@@ -1886,6 +1991,41 @@ mod tests {
             endpoint_report: None,
             port_report: None,
         }
+    }
+
+    #[test]
+    fn test_compare_scans_in_db_guards_and_success() {
+        let temp_db = TempDb::new("compare_test");
+        let db = &temp_db.db;
+
+        let f1 = Finding::new(
+            "hdr-1",
+            "Missing CSP",
+            Severity::High,
+            Category::SecurityHeaders,
+            "Desc",
+            "Impact",
+            "Fix",
+            "A05",
+        );
+        db.save_scan(&make_test_report("scan_a", 75, vec![f1]))
+            .unwrap();
+        db.save_scan(&make_test_report("scan_b", 100, vec![]))
+            .unwrap();
+
+        // Self-comparison rejected
+        let self_err = compare_scans_in_db(db, "scan_a", "scan_a").unwrap_err();
+        assert!(self_err.contains("Cannot compare a scan against itself"));
+
+        // Missing snapshot rejected
+        let missing_err = compare_scans_in_db(db, "scan_missing", "scan_b").unwrap_err();
+        assert!(missing_err.contains("Baseline scan 'scan_missing' was not found"));
+
+        // Valid comparison succeeds
+        let diff = compare_scans_in_db(db, "scan_a", "scan_b").unwrap();
+        assert_eq!(diff.score_delta, 25);
+        assert_eq!(diff.resolved_findings.len(), 1);
+        assert_eq!(diff.added_findings.len(), 0);
     }
 
     #[tokio::test]
