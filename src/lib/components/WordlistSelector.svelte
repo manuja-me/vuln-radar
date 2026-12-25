@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    BUILTIN_WORDLISTS,
     WORDLIST_PRESETS,
     computeUniquePaths,
     exportWordlistTxt,
@@ -54,7 +53,7 @@
     onChange?: (newConfig: WordlistConfig) => void;
   } = $props();
 
-  let wordlists = $state<WordlistItem[]>(BUILTIN_WORDLISTS);
+  let wordlists = $state<WordlistItem[]>([]);
   let selectedCategory = $state<string>("all");
   let selectedPreset = $state<string>(config?.activePreset || "balanced");
   let searchQuery = $state<string>("");
@@ -66,6 +65,8 @@
   let isLoadingFromDb = $state<boolean>(false);
   let isSavingToDb = $state<boolean>(false);
   let isGenerating = $state<boolean>(false);
+  let backendUnavailable = $state<boolean>(false);
+  let generatorError = $state<string | null>(null);
   let saveFeedbackMessage = $state<string | null>(null);
 
   // Dynamic Generator Form State
@@ -96,28 +97,34 @@
 
   async function reloadWordlistsFromBackend() {
     isLoadingFromDb = true;
+    backendUnavailable = false;
     try {
       const records = await fetchWordlistsFromBackend();
-      if (records && records.length > 0) {
-        wordlists = records.map((rec) => ({
-          id: rec.id,
-          name: rec.name,
-          category: (rec.category as any) || "paths",
-          description: rec.description,
-          paths: rec.paths,
-          tags: [rec.category.toUpperCase(), `${rec.item_count} items`],
-          isCustom: rec.is_custom,
-        }));
-      }
+      wordlists = records.map((rec) => ({
+        id: rec.id,
+        name: rec.name,
+        category: (rec.category as WordlistItem["category"]) || "paths",
+        description: rec.description,
+        paths: rec.paths,
+        tags: [rec.category.toUpperCase(), `${rec.item_count} items`],
+        isCustom: rec.is_custom,
+      }));
     } catch (e) {
       console.warn("Could not load wordlists from database backend:", e);
+      wordlists = [];
+      backendUnavailable = true;
     } finally {
       isLoadingFromDb = false;
     }
   }
 
   // Calculate unique combined paths
-  const totalUniquePaths = $derived(computeUniquePaths(config.selectedIds, config.customPaths));
+  const totalUniquePaths = $derived(
+    computeUniquePaths(wordlists, config.selectedIds, config.customPaths)
+  );
+  const activeWordlistsCount = $derived(
+    wordlists.filter((w) => config.selectedIds.includes(w.id)).length
+  );
 
   // Filter wordlists based on category dropdown & search query
   const filteredWordlists = $derived(
@@ -241,6 +248,7 @@
 
   async function handleGenerateDynamic() {
     isGenerating = true;
+    generatorError = null;
     try {
       const base_words = genBaseWords
         .split(",")
@@ -265,6 +273,11 @@
       });
 
       genResults = generated;
+    } catch (e) {
+      console.warn("Backend generate_dynamic_wordlist not available:", e);
+      genResults = [];
+      generatorError =
+        "Dynamic wordlist generator requires the Rust desktop backend (Tauri IPC unavailable).";
     } finally {
       isGenerating = false;
     }
@@ -738,6 +751,15 @@
         {/if}
       </div>
 
+      {#if generatorError}
+        <div
+          class="px-3 py-2 bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs flex items-center gap-2"
+        >
+          <Server class="w-3.5 h-3.5 flex-shrink-0" />
+          <span>{generatorError}</span>
+        </div>
+      {/if}
+
       <!-- Preview strip of generated paths -->
       {#if genResults.length > 0}
         <div
@@ -848,7 +870,32 @@
 
   <!-- Wordlists Checkbox Selection Grid -->
   <div class="flex flex-col gap-2.5">
-    {#if filteredWordlists.length === 0}
+    {#if isLoadingFromDb}
+      <div
+        class="p-8 text-center bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-muted)] flex items-center justify-center gap-2"
+      >
+        <Loader2 class="w-4 h-4 animate-spin text-[var(--color-signal-red)]" />
+        <span class="text-xs font-mono uppercase">Loading wordlists from Rust backend...</span>
+      </div>
+    {:else if backendUnavailable}
+      <div
+        class="p-8 text-center bg-[var(--color-surface)] border border-amber-500/30 text-[var(--color-text-muted)] flex flex-col items-center gap-2"
+      >
+        <Server class="w-5 h-5 text-amber-500" />
+        <p class="text-xs font-mono font-bold uppercase text-amber-400">Rust Backend Unavailable</p>
+        <p class="text-xs text-[var(--color-text-muted)] max-w-md">
+          Built-in and saved wordlists are loaded from the Tauri desktop backend. Run VulnRadar as a
+          desktop app to access the full catalog and dynamic wordlist generator.
+        </p>
+        <button
+          type="button"
+          onclick={reloadWordlistsFromBackend}
+          class="mt-1 px-3 py-1 text-xs font-bold uppercase bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] hover:bg-[var(--color-surface-hover)] cursor-pointer"
+        >
+          RETRY CONNECTION
+        </button>
+      </div>
+    {:else if filteredWordlists.length === 0}
       <div
         class="p-8 text-center bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-muted)]"
       >
@@ -1053,7 +1100,7 @@
       <div class="flex items-center gap-1.5">
         <span class="w-2 h-2 rounded-none bg-[var(--color-signal-red)]"></span>
         <span class="font-bold uppercase text-[var(--color-text-headline)]">
-          {config.selectedIds.length} of {wordlists.length} WORDLISTS ACTIVE
+          {activeWordlistsCount} of {wordlists.length} WORDLISTS ACTIVE
         </span>
       </div>
       <span class="text-[var(--color-text-muted)]">/</span>

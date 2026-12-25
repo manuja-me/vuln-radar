@@ -8,7 +8,6 @@
     exportWordlistToDisk,
     exportWordlistTxt,
     generateDynamicWordlistBackend,
-    BUILTIN_WORDLISTS,
   } from "$lib/wordlists";
   import {
     Globe,
@@ -56,6 +55,8 @@
     "/.env\n/.git/config\n/config.json\n/backup.sql\n/swagger.json\n/phpinfo.php\n/api/v1\n/admin\n/login\n/robots.txt"
   );
   let savedWordlists = $state<WordlistRecord[]>([]);
+  let backendUnavailable = $state<boolean>(false);
+  let generatorError = $state<string | null>(null);
   let selectedPreset = $state<string>("sensitive");
   let isAnalyzing = $state<boolean>(false);
   let analysisError = $state<string | null>(null);
@@ -102,10 +103,13 @@
   });
 
   async function loadWordlists() {
+    backendUnavailable = false;
     try {
       savedWordlists = await fetchWordlistsFromBackend();
     } catch (e) {
       console.warn("Could not fetch saved wordlists:", e);
+      savedWordlists = [];
+      backendUnavailable = true;
     }
   }
 
@@ -149,6 +153,8 @@
   const status200Count = $derived(results.filter((r) => r.status === 200).length);
   const status403Count = $derived(results.filter((r) => r.status === 403).length);
   const status3xxCount = $derived(results.filter((r) => r.status >= 300 && r.status < 400).length);
+  const builtinWordlists = $derived(savedWordlists.filter((w) => !w.is_custom));
+  const customWordlists = $derived(savedWordlists.filter((w) => w.is_custom));
   const isCurrentPresetCustom = $derived(
     savedWordlists.some((w) => w.id === selectedPreset && w.is_custom)
   );
@@ -271,15 +277,9 @@
       rawPathsText =
         "/.git/HEAD\n/.git/config\n/.git/index\n/.gitignore\n/.env.local\n/.env.production\n/backup.tar.gz\n/dump.sql";
     } else {
-      // Find in savedWordlists or BUILTIN_WORDLISTS
       const foundSaved = savedWordlists.find((w) => w.id === selectedPreset);
       if (foundSaved) {
         rawPathsText = foundSaved.paths.join("\n");
-        return;
-      }
-      const foundBuiltin = BUILTIN_WORDLISTS.find((w) => w.id === selectedPreset);
-      if (foundBuiltin) {
-        rawPathsText = foundBuiltin.paths.join("\n");
       }
     }
   }
@@ -354,6 +354,7 @@
 
   async function handleGenerateDynamic() {
     isGenerating = true;
+    generatorError = null;
     try {
       const baseWords = genBaseWords
         .split(",")
@@ -388,6 +389,8 @@
       }
     } catch (e: any) {
       console.error("Dynamic generation failed:", e);
+      generatorError =
+        "Dynamic wordlist generator requires the Rust desktop backend (Tauri IPC unavailable).";
     } finally {
       isGenerating = false;
     }
@@ -453,6 +456,28 @@
     </div>
   {/if}
 
+  <!-- Backend Unavailable Notice (Browser-Only Preview) -->
+  {#if backendUnavailable}
+    <div
+      class="p-2.5 bg-surface-container-low border border-amber-500/40 rounded flex items-center justify-between gap-2 text-xs text-amber-400 font-mono"
+    >
+      <div class="flex items-center gap-2">
+        <AlertTriangle class="w-4 h-4 flex-shrink-0" />
+        <span>
+          Rust backend unavailable (Tauri IPC not detected). Built-in wordlist catalogs and dynamic
+          generation require the desktop app.
+        </span>
+      </div>
+      <button
+        type="button"
+        onclick={loadWordlists}
+        class="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold rounded cursor-pointer uppercase text-[10px] flex-shrink-0"
+      >
+        Retry
+      </button>
+    </div>
+  {/if}
+
   <!-- Error Banner -->
   {#if analysisError}
     <div
@@ -513,16 +538,16 @@
             <option value="sensitive">Built-in Sensitive Dumps (10)</option>
             <option value="api">Common API Endpoints (10)</option>
             <option value="git">Git & Backup Artifacts (8)</option>
-            {#each BUILTIN_WORDLISTS as bw}
+            {#each builtinWordlists as bw}
               <option value={bw.id}>{bw.name} ({bw.paths.length})</option>
             {/each}
           </optgroup>
-          {#if savedWordlists.filter((w) => w.is_custom).length > 0}
+          {#if customWordlists.length > 0}
             <optgroup
               label="Custom SQLite Wordlists"
               class="bg-surface-container-highest text-on-surface"
             >
-              {#each savedWordlists.filter((w) => w.is_custom) as cw}
+              {#each customWordlists as cw}
                 <option value={cw.id}>{cw.name} ({cw.item_count})</option>
               {/each}
             </optgroup>
@@ -587,7 +612,10 @@
 
         <button
           type="button"
-          onclick={() => (showGenModal = true)}
+          onclick={() => {
+            generatorError = null;
+            showGenModal = true;
+          }}
           class="h-8 flex items-center gap-1.5 px-2.5 rounded font-mono text-xs bg-surface-container-lowest hover:bg-surface-container border border-surface-container-high text-outline hover:text-secondary transition-colors cursor-pointer"
           title="Permutation Generator"
         >
@@ -1211,6 +1239,15 @@
           </label>
         </div>
       </div>
+
+      {#if generatorError}
+        <div
+          class="p-2.5 bg-surface-container-lowest border border-amber-500/40 rounded flex items-center gap-2 text-xs text-amber-400 font-mono"
+        >
+          <AlertTriangle class="w-4 h-4 flex-shrink-0" />
+          <span>{generatorError}</span>
+        </div>
+      {/if}
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high">
         <button
