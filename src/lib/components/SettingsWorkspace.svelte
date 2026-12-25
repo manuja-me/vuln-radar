@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { MonitorTarget, ScanOptions, WordlistConfig } from "$lib/types";
   import WordlistSelector from "./WordlistSelector.svelte";
+  import FormField from "./ui/FormField.svelte";
+  import IconButton from "./ui/IconButton.svelte";
   import {
     Sliders,
     Server,
@@ -359,7 +361,7 @@
           <Keyboard class="w-3.5 h-3.5" />
           <span>05/SHORTCUTS</span>
         </div>
-        <kbd class="text-[10px] font-mono opacity-70">⌘K</kbd>
+        <kbd class="text-[10px] font-mono">⌘K</kbd>
       </button>
 
       <div class="hidden md:block my-2 border-t border-surface-container-high"></div>
@@ -434,26 +436,36 @@
               <div class="space-y-2">
                 {#each headerRows as row, i}
                   <div class="flex items-center gap-2.5">
-                    <input
-                      type="text"
-                      bind:value={row.key}
-                      placeholder="Header Name (e.g. Authorization, X-API-Key)"
-                      class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
-                    />
-                    <input
-                      type="text"
-                      bind:value={row.value}
-                      placeholder="Value (e.g. Bearer eyJhbGciOi...)"
-                      class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
-                    />
-                    <button
-                      type="button"
+                    <FormField label={`Custom header ${i + 1} name`} visuallyHidden>
+                      {#snippet children(id)}
+                        <input
+                          {id}
+                          type="text"
+                          bind:value={row.key}
+                          placeholder="Header Name (e.g. Authorization, X-API-Key)"
+                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
+                        />
+                      {/snippet}
+                    </FormField>
+                    <FormField label={`Custom header ${i + 1} value`} visuallyHidden>
+                      {#snippet children(id)}
+                        <input
+                          {id}
+                          type="text"
+                          bind:value={row.value}
+                          placeholder="Value (e.g. Bearer eyJhbGciOi...)"
+                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
+                        />
+                      {/snippet}
+                    </FormField>
+                    <IconButton
+                      label={`Remove header ${i + 1}`}
+                      title="Remove header"
                       onclick={() => removeHeaderRow(i)}
                       class="w-9 h-9 flex items-center justify-center text-outline hover:text-error hover:bg-surface-container-highest rounded transition-colors cursor-pointer"
-                      title="Remove header"
                     >
                       <Trash2 class="w-3.5 h-3.5" />
-                    </button>
+                    </IconButton>
                   </div>
                 {/each}
               </div>
@@ -472,7 +484,7 @@
                 type="text"
                 bind:value={userAgentInput}
                 placeholder="Default: VulnRadar/1.x (+https://github.com/manuja-me/vuln-radar)"
-                class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
+                class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
               />
             </div>
 
@@ -491,7 +503,7 @@
                   min="3"
                   max="60"
                   bind:value={timeoutSeconds}
-                  class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
+                  class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
                 />
               </div>
 
@@ -502,7 +514,7 @@
                   <input
                     type="checkbox"
                     bind:checked={includeSubdomains}
-                    class="rounded text-primary focus:ring-0 cursor-pointer"
+                    class="rounded text-primary cursor-pointer"
                   />
                   <span class="text-xs font-mono font-bold uppercase text-on-surface">
                     Audit Related Subdomains
@@ -531,7 +543,7 @@
                 <input
                   type="checkbox"
                   bind:checked={enablePortScan}
-                  class="rounded text-primary focus:ring-0 cursor-pointer"
+                  class="rounded text-primary cursor-pointer"
                 />
                 <div>
                   <span class="text-xs font-mono font-bold uppercase text-on-surface">
@@ -580,7 +592,7 @@
                         type="text"
                         bind:value={customPortsInput}
                         placeholder="e.g. 21, 22, 80, 443, 3000-3005, 8080"
-                        class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
+                        class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
                       />
                     </div>
                   {/if}
@@ -633,21 +645,31 @@
                 Schedule New Monitored Host
               </span>
               <div class="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  type="text"
-                  bind:value={newWatchdogUrl}
-                  placeholder="https://app.example.com"
-                  class="flex-1 h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
-                />
-                <select
-                  bind:value={selectedInterval}
-                  class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none cursor-pointer"
-                >
-                  <option value={1}>Every 1 Hour</option>
-                  <option value={6}>Every 6 Hours</option>
-                  <option value={12}>Every 12 Hours</option>
-                  <option value={24}>Every 24 Hours</option>
-                </select>
+                <FormField label="Scheduled monitor target URL" visuallyHidden>
+                  {#snippet children(id)}
+                    <input
+                      {id}
+                      type="text"
+                      bind:value={newWatchdogUrl}
+                      placeholder="https://app.example.com"
+                      class="flex-1 h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
+                    />
+                  {/snippet}
+                </FormField>
+                <FormField label="Scheduled monitoring interval" visuallyHidden>
+                  {#snippet children(id)}
+                    <select
+                      {id}
+                      bind:value={selectedInterval}
+                      class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline cursor-pointer"
+                    >
+                      <option value={1}>Every 1 Hour</option>
+                      <option value={6}>Every 6 Hours</option>
+                      <option value={12}>Every 12 Hours</option>
+                      <option value={24}>Every 24 Hours</option>
+                    </select>
+                  {/snippet}
+                </FormField>
                 <button
                   type="button"
                   disabled={isAddingWatchdog || !newWatchdogUrl.trim()}
@@ -706,28 +728,30 @@
                         </button>
                       {/if}
                       {#if onToggleMonitor}
-                        <button
-                          type="button"
+                        <IconButton
+                          label={m.is_active
+                            ? `Pause watchdog for ${m.target_url}`
+                            : `Resume watchdog for ${m.target_url}`}
+                          title={m.is_active ? "Pause watchdog" : "Resume watchdog"}
                           onclick={() => onToggleMonitor(m.id)}
                           class="p-1.5 rounded text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors cursor-pointer"
-                          title={m.is_active ? "Pause watchdog" : "Resume watchdog"}
                         >
                           {#if m.is_active}
                             <Pause class="w-3.5 h-3.5" />
                           {:else}
                             <Play class="w-3.5 h-3.5" />
                           {/if}
-                        </button>
+                        </IconButton>
                       {/if}
                       {#if onDeleteMonitor}
-                        <button
-                          type="button"
+                        <IconButton
+                          label={`Remove watchdog for ${m.target_url}`}
+                          title="Remove watchdog"
                           onclick={() => onDeleteMonitor(m.id)}
                           class="p-1.5 rounded text-outline hover:text-error hover:bg-surface-container-highest transition-colors cursor-pointer"
-                          title="Remove watchdog"
                         >
                           <Trash2 class="w-3.5 h-3.5" />
-                        </button>
+                        </IconButton>
                       {/if}
                     </div>
                   </div>

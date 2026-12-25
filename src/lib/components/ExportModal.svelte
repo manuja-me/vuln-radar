@@ -7,27 +7,67 @@
     Check,
     FileText,
     Code2,
+    ShieldCheck,
     Table,
     Terminal,
     Printer,
   } from "lucide-svelte";
+  import ModalDialog from "./ModalDialog.svelte";
 
   let {
     isOpen = false,
     report,
     markdownContent = "",
+    sarifContent = "",
     onOpenExecutiveReport,
     onClose,
   }: {
     isOpen: boolean;
     report: ScanReport | null;
     markdownContent: string;
+    sarifContent?: string;
     onOpenExecutiveReport?: () => void;
     onClose: () => void;
   } = $props();
 
-  let activeTab: "markdown" | "json" | "csv" | "curl" = $state("markdown");
+  let activeTab: "markdown" | "sarif" | "json" | "csv" | "curl" = $state("markdown");
   let copied = $state(false);
+  let lazySarifContent = $state("");
+  let lazySarifReportId = $state<string | null>(null);
+  let isLoadingSarif = $state(false);
+  let sarifError = $state<string | null>(null);
+
+  $effect(() => {
+    const currentId = report?.id ?? null;
+    if (currentId !== lazySarifReportId) {
+      lazySarifContent = "";
+      lazySarifReportId = currentId;
+      sarifError = null;
+    }
+  });
+
+  async function ensureSarifLoaded() {
+    if (!report || sarifContent || lazySarifContent || isLoadingSarif) return;
+    isLoadingSarif = true;
+    sarifError = null;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      lazySarifContent = await invoke<string>("export_report_sarif", { report });
+      lazySarifReportId = report.id;
+    } catch (e: unknown) {
+      console.error("Failed to generate SARIF", e);
+      sarifError = e instanceof Error ? e.message : String(e);
+    } finally {
+      isLoadingSarif = false;
+    }
+  }
+
+  function selectTab(tab: "markdown" | "sarif" | "json" | "csv" | "curl") {
+    activeTab = tab;
+    if (tab === "sarif") {
+      ensureSarifLoaded();
+    }
+  }
 
   function generateCsv(rep: ScanReport | null): string {
     if (!rep) return "";
@@ -80,6 +120,7 @@
     return `# Reproduce Passive Audit Request\ncurl -i -s -k -L \\\n  -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) VulnRadar/1.0" \\\n  "${rep.target_url}"`;
   }
 
+  const resolvedSarifContent = $derived(sarifContent || lazySarifContent);
   const jsonContent = $derived(report ? JSON.stringify(report, null, 2) : "");
   const csvContent = $derived(generateCsv(report));
   const curlContent = $derived(generateCurl(report));
@@ -87,11 +128,17 @@
   const currentContent = $derived(
     activeTab === "markdown"
       ? markdownContent
-      : activeTab === "json"
-        ? jsonContent
-        : activeTab === "csv"
-          ? csvContent
-          : curlContent
+      : activeTab === "sarif"
+        ? isLoadingSarif
+          ? "Generating SARIF 2.1.0 report..."
+          : sarifError
+            ? `Failed to generate SARIF 2.1.0 report: ${sarifError}`
+            : resolvedSarifContent
+        : activeTab === "json"
+          ? jsonContent
+          : activeTab === "csv"
+            ? csvContent
+            : curlContent
   );
 
   async function copyToClipboard() {
@@ -108,22 +155,27 @@
 
   function downloadReport() {
     if (!report) return;
+    if (activeTab === "sarif" && !resolvedSarifContent) return;
     const ext =
       activeTab === "markdown"
         ? "md"
-        : activeTab === "json"
-          ? "json"
-          : activeTab === "csv"
-            ? "csv"
-            : "sh";
+        : activeTab === "sarif"
+          ? "sarif"
+          : activeTab === "json"
+            ? "json"
+            : activeTab === "csv"
+              ? "csv"
+              : "sh";
     const mime =
       activeTab === "markdown"
         ? "text/markdown;charset=utf-8"
-        : activeTab === "json"
-          ? "application/json;charset=utf-8"
-          : activeTab === "csv"
-            ? "text/csv;charset=utf-8"
-            : "text/x-sh;charset=utf-8";
+        : activeTab === "sarif"
+          ? "application/sarif+json"
+          : activeTab === "json"
+            ? "application/json;charset=utf-8"
+            : activeTab === "csv"
+              ? "text/csv;charset=utf-8"
+              : "text/x-sh;charset=utf-8";
 
     let host: string;
     try {
@@ -146,19 +198,13 @@
   }
 </script>
 
-{#if isOpen && report}
-  <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 animate-fade-in"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) onClose();
-    }}
-    onkeydown={(e) => {
-      if (e.key === "Escape") onClose();
-    }}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
+<ModalDialog
+  open={isOpen && !!report}
+  {onClose}
+  labelledBy="export-modal-title"
+  dialogClass="animate-fade-in"
+>
+  {#if report}
     <div
       class="bg-[var(--color-surface)] border border-[var(--color-hairline)] rounded-none w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-[var(--color-text-body)]"
     >
@@ -174,6 +220,7 @@
           </div>
           <div>
             <h2
+              id="export-modal-title"
               class="text-xs font-black text-[var(--color-text-headline)] font-mono uppercase tracking-tight"
             >
               Export & Share Security Report
@@ -189,12 +236,12 @@
         <div class="flex items-center gap-2 self-end sm:self-auto">
           <!-- Format Tabs -->
           <div
-            class="flex bg-[var(--color-canvas)] p-0.5 rounded-none border border-[var(--color-hairline)]"
+            class="flex flex-wrap bg-[var(--color-canvas)] p-0.5 rounded-none border border-[var(--color-hairline)]"
           >
             <button
               type="button"
-              onclick={() => (activeTab = "markdown")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              onclick={() => selectTab("markdown")}
+              class="px-2 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
               'markdown'
                 ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
@@ -204,8 +251,19 @@
             </button>
             <button
               type="button"
-              onclick={() => (activeTab = "json")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              onclick={() => selectTab("sarif")}
+              class="px-2 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              'sarif'
+                ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
+            >
+              <ShieldCheck class="w-3.5 h-3.5" />
+              <span>SARIF</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => selectTab("json")}
+              class="px-2 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
               'json'
                 ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
@@ -215,8 +273,8 @@
             </button>
             <button
               type="button"
-              onclick={() => (activeTab = "csv")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              onclick={() => selectTab("csv")}
+              class="px-2 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
               'csv'
                 ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
@@ -226,8 +284,8 @@
             </button>
             <button
               type="button"
-              onclick={() => (activeTab = "curl")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              onclick={() => selectTab("curl")}
+              class="px-2 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
               'curl'
                 ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
@@ -303,15 +361,17 @@
             <span>
               DOWNLOAD .{activeTab === "markdown"
                 ? "MD"
-                : activeTab === "json"
-                  ? "JSON"
-                  : activeTab === "csv"
-                    ? "CSV"
-                    : "SH"}
+                : activeTab === "sarif"
+                  ? "SARIF"
+                  : activeTab === "json"
+                    ? "JSON"
+                    : activeTab === "csv"
+                      ? "CSV"
+                      : "SH"}
             </span>
           </button>
         </div>
       </div>
     </div>
-  </div>
-{/if}
+  {/if}
+</ModalDialog>
