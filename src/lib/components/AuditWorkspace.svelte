@@ -138,7 +138,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
       <!-- Target Input Group -->
       <div
-        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-surface-container-high focus-within:border-outline transition-colors"
+        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-control-border focus-within:border-primary transition-colors"
       >
         <span
           class="px-2 py-0.5 rounded font-mono text-[10px] bg-tertiary/10 text-tertiary tracking-wider font-bold mr-2.5"
@@ -248,10 +248,10 @@
       {#each [{ host: "example.com", url: "https://example.com" }, { host: "httpbin.org", url: "https://httpbin.org" }, { host: "testphp.vulnweb.com", url: "http://testphp.vulnweb.com" }, { host: "localhost:8000", url: "http://localhost:8000" }] as preset}
         <button
           type="button"
-          class="px-2.5 py-1 bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant rounded transition-colors text-[11px] font-mono border border-surface-container-high cursor-pointer {targetUrl ===
+          class="px-2.5 py-1 bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant rounded transition-colors text-[11px] font-mono border cursor-pointer {targetUrl ===
           preset.url
             ? 'border-primary text-primary font-medium'
-            : ''}"
+            : 'border-surface-container-high'}"
           onclick={() => {
             targetUrl = preset.url;
             onScan(preset.url);
@@ -422,11 +422,18 @@
         type="button"
         aria-pressed={selectedSeverity === "critical"}
         onclick={() => toggleSeverityFilter("critical")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'critical' ? 'border-error ring-1 ring-error/40' : 'border-surface-container-high hover:border-error/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'critical'
+          ? 'border-error ring-1 ring-error/40'
+          : 'border-surface-container-high hover:border-error/60'}"
       >
         <div class="flex items-center justify-between w-full font-label-sm text-outline">
           <span class="font-semibold tracking-wider text-[11px]">CRITICAL</span>
-          <span class="font-code-inline text-[11px] {criticalCount > 0 ? 'text-error' : 'text-tertiary'}">
+          <span
+            class="font-code-inline text-[11px] {criticalCount > 0
+              ? 'text-error'
+              : 'text-tertiary'}"
+          >
             {criticalCount > 0 ? `-${criticalCount * SEVERITY_DEDUCTIONS.critical} PTS` : "0 PTS"}
           </span>
         </div>
@@ -458,12 +465,17 @@
         type="button"
         aria-pressed={selectedSeverity === "high"}
         onclick={() => toggleSeverityFilter("high")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'high' ? 'border-primary-container ring-1 ring-primary-container/40' : 'border-surface-container-high hover:border-primary-container/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'high'
+          ? 'border-primary-container ring-1 ring-primary-container/40'
+          : 'border-surface-container-high hover:border-primary-container/60'}"
       >
         <div class="absolute top-0 left-0 w-full h-0.5 bg-primary-container"></div>
         <div class="flex items-center justify-between w-full font-label-sm text-primary-container">
           <span class="font-semibold tracking-wider text-[11px]">HIGH</span>
-          <span class="font-code-inline text-[11px] font-medium">{highCount > 0 ? `-${highCount * SEVERITY_DEDUCTIONS.high} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px] font-medium">
+            {highCount > 0 ? `-${highCount * SEVERITY_DEDUCTIONS.high} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-primary-container font-mono">{highCount}</span>
@@ -485,12 +497,17 @@
         type="button"
         aria-pressed={selectedSeverity === "medium"}
         onclick={() => toggleSeverityFilter("medium")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'medium' ? 'border-primary ring-1 ring-primary/40' : 'border-surface-container-high hover:border-primary/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'medium'
+          ? 'border-primary ring-1 ring-primary/40'
+          : 'border-surface-container-high hover:border-primary/60'}"
       >
         <div class="absolute top-0 left-0 w-full h-0.5 bg-primary"></div>
         <div class="flex items-center justify-between w-full font-label-sm text-primary">
           <span class="font-semibold tracking-wider text-[11px]">MEDIUM</span>
-          <span class="font-code-inline text-[11px] font-medium">{medCount > 0 ? `-${medCount * SEVERITY_DEDUCTIONS.medium} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px] font-medium">
+            {medCount > 0 ? `-${medCount * SEVERITY_DEDUCTIONS.medium} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-primary font-mono">{medCount}</span>
@@ -507,12 +524,17 @@
         type="button"
         aria-pressed={selectedSeverity === "low"}
         onclick={() => toggleSeverityFilter("low")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'low' ? 'border-secondary ring-1 ring-secondary/40' : 'border-surface-container-high hover:border-secondary/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'low'
+          ? 'border-secondary ring-1 ring-secondary/40'
+          : 'border-surface-container-high hover:border-secondary/60'}"
       >
         <div class="absolute top-0 left-0 w-full h-0.5 bg-secondary"></div>
         <div class="flex items-center justify-between w-full font-label-sm text-secondary">
           <span class="font-semibold tracking-wider text-[11px]">LOW</span>
-          <span class="font-code-inline text-[11px] font-medium">{lowCount > 0 ? `-${lowCount * SEVERITY_DEDUCTIONS.low} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px] font-medium">
+            {lowCount > 0 ? `-${lowCount * SEVERITY_DEDUCTIONS.low} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-secondary font-mono">{lowCount}</span>
@@ -529,11 +551,16 @@
         type="button"
         aria-pressed={selectedSeverity === "info"}
         onclick={() => toggleSeverityFilter("info")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'info' ? 'border-outline ring-1 ring-outline/40' : 'border-surface-container-high hover:border-outline/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'info'
+          ? 'border-outline ring-1 ring-outline/40'
+          : 'border-surface-container-high hover:border-outline/60'}"
       >
         <div class="flex items-center justify-between w-full font-label-sm text-outline">
           <span class="font-semibold tracking-wider text-[11px]">INFO</span>
-          <span class="font-code-inline text-[11px]">{infoCount > 0 ? `-${infoCount * SEVERITY_DEDUCTIONS.info} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px]">
+            {infoCount > 0 ? `-${infoCount * SEVERITY_DEDUCTIONS.info} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-on-surface-variant font-mono">{infoCount}</span>
@@ -583,7 +610,10 @@
         <button
           type="button"
           onclick={() => (selectedSeverity = "critical")}
-          class="h-9 px-3.5 rounded transition-colors cursor-pointer {selectedSeverity === 'critical' ? 'bg-error text-on-primary font-bold' : 'bg-surface-container-lowest hover:bg-surface-container text-error'}"
+          class="h-9 px-3.5 rounded transition-colors cursor-pointer {selectedSeverity ===
+          'critical'
+            ? 'bg-error text-on-primary font-bold'
+            : 'bg-surface-container-lowest hover:bg-surface-container text-error'}"
         >
           Critical ({criticalCount})
         </button>
