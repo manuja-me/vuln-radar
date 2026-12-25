@@ -6,23 +6,41 @@ use std::sync::LazyLock;
 struct CompiledLibRule {
     name: &'static str,
     regex: &'static LazyLock<Regex>,
-    vulnerable_check: fn(major: u32, minor: u32, patch: u32) -> Option<(&'static str, Severity, &'static str, &'static str, &'static str)>,
+    vulnerable_check: fn(
+        major: u32,
+        minor: u32,
+        patch: u32,
+    ) -> Option<(
+        &'static str,
+        Severity,
+        &'static str,
+        &'static str,
+        &'static str,
+    )>,
 }
 
 static SCRIPT_SELECTOR: LazyLock<Selector> = LazyLock::new(|| Selector::parse("script").unwrap());
 
-static JQUERY_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:jquery[.-]|jquery/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
-static ANGULAR_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:angular[.-]|angular/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
-static BOOTSTRAP_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:bootstrap[.-]|bootstrap/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
-static LODASH_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:lodash[.-]|lodash/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
-static MOMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:moment[.-]|moment/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
+static JQUERY_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:jquery[.-]|jquery/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
+static ANGULAR_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:angular[.-]|angular/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
+static BOOTSTRAP_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:bootstrap[.-]|bootstrap/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap()
+});
+static LODASH_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:lodash[.-]|lodash/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
+static MOMENT_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:moment[.-]|moment/)([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap());
 
 static COMPILED_RULES: [CompiledLibRule; 5] = [
     CompiledLibRule {
         name: "jQuery",
         regex: &JQUERY_REGEX,
         vulnerable_check: |major, minor, patch| {
-            if (major == 1 || major == 2) || (major == 3 && (minor < 5 || (minor == 5 && patch == 0))) {
+            if (major == 1 || major == 2)
+                || (major == 3 && (minor < 5 || (minor == 5 && patch == 0)))
+            {
                 Some((
                     "CVE-2020-11022 / CVE-2020-11023",
                     Severity::High,
@@ -116,7 +134,10 @@ static COMPILED_RULES: [CompiledLibRule; 5] = [
 fn parse_semver(ver_str: &str) -> Option<(u32, u32, u32)> {
     let mut parts = ver_str.split('.');
     let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
     let patch = parts
         .next()
         .map(|p| {
@@ -151,7 +172,9 @@ pub fn analyze_dependencies(document: &Html, detected_tech: &mut Vec<String>) ->
                     }
 
                     if let Some((major, minor, patch)) = parse_semver(version_str) {
-                        if let Some((cve, severity, impact, remediation, ref_url)) = (rule.vulnerable_check)(major, minor, patch) {
+                        if let Some((cve, severity, impact, remediation, ref_url)) =
+                            (rule.vulnerable_check)(major, minor, patch)
+                        {
                             findings.push(
                                 Finding::new(
                                     format!("vulnerable-lib-{}-{}", rule.name.to_lowercase(), version_str),

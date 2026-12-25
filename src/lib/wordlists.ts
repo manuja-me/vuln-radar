@@ -10,7 +10,8 @@ export const BUILTIN_WORDLISTS: WordlistItem[] = [
     id: "common_paths",
     name: "Common Web Paths & Administration",
     category: "paths",
-    description: "High-value administrative routes, login portals, dashboards, and control consoles.",
+    description:
+      "High-value administrative routes, login portals, dashboards, and control consoles.",
     tags: ["Auth", "Admin", "Portals", "Common"],
     paths: [
       "/admin",
@@ -36,14 +37,15 @@ export const BUILTIN_WORDLISTS: WordlistItem[] = [
       "/superadmin",
       "/root",
       "/app",
-      "/internal"
-    ]
+      "/internal",
+    ],
   },
   {
     id: "directory_names",
     name: "Directory & Folder Names",
     category: "directories",
-    description: "Typical server subdirectories, static asset storage, test folders, and staging paths.",
+    description:
+      "Typical server subdirectories, static asset storage, test folders, and staging paths.",
     tags: ["Directories", "Folders", "Recon"],
     paths: [
       "/backup/",
@@ -69,14 +71,15 @@ export const BUILTIN_WORDLISTS: WordlistItem[] = [
       "/data/",
       "/media/",
       "/docs/",
-      "/vendor/"
-    ]
+      "/vendor/",
+    ],
   },
   {
     id: "sensitive_files",
     name: "Sensitive Files & Dotfiles",
     category: "files",
-    description: "Environment secret files, version control metadata, credentials, and config dotfiles.",
+    description:
+      "Environment secret files, version control metadata, credentials, and config dotfiles.",
     tags: ["Secrets", "Dotfiles", "Credentials", "Critical"],
     paths: [
       "/.env",
@@ -101,8 +104,8 @@ export const BUILTIN_WORDLISTS: WordlistItem[] = [
       "/database.sqlite",
       "/.bash_history",
       "/.htpasswd",
-      "/.htaccess"
-    ]
+      "/.htaccess",
+    ],
   },
   {
     id: "backup_archives",
@@ -125,14 +128,15 @@ export const BUILTIN_WORDLISTS: WordlistItem[] = [
       "/index.php.old",
       "/config.php~",
       "/settings.php.bak",
-      "/web.config.bak"
-    ]
+      "/web.config.bak",
+    ],
   },
   {
     id: "api_documentation",
     name: "API & Specification Endpoints",
     category: "api",
-    description: "OpenAPI, Swagger specifications, GraphQL explorer endpoints, and developer API routes.",
+    description:
+      "OpenAPI, Swagger specifications, GraphQL explorer endpoints, and developer API routes.",
     tags: ["API", "Swagger", "OpenAPI", "GraphQL"],
     paths: [
       "/swagger.json",
@@ -149,14 +153,15 @@ export const BUILTIN_WORDLISTS: WordlistItem[] = [
       "/graphiql",
       "/api/v1",
       "/api/v2",
-      "/api/health"
-    ]
+      "/api/health",
+    ],
   },
   {
     id: "debuggers_telemetry",
     name: "Debuggers, Profilers & Telemetry",
     category: "debug",
-    description: "PHP diagnostic files, Symfony profilers, Laravel debugbars, and Spring Actuator metrics.",
+    description:
+      "PHP diagnostic files, Symfony profilers, Laravel debugbars, and Spring Actuator metrics.",
     tags: ["Diagnostics", "Profilers", "Metrics", "Spring"],
     paths: [
       "/phpinfo.php",
@@ -172,9 +177,9 @@ export const BUILTIN_WORDLISTS: WordlistItem[] = [
       "/actuator/info",
       "/actuator/gateway/routes",
       "/debug",
-      "/trace"
-    ]
-  }
+      "/trace",
+    ],
+  },
 ];
 
 export interface WordlistPreset {
@@ -188,39 +193,48 @@ export const WORDLIST_PRESETS: WordlistPreset[] = [
   {
     id: "balanced",
     name: "Default Balanced (Essential Paths)",
-    description: "Standard reconnaissance covering critical secrets, common portals, and API specs.",
-    selectedIds: ["common_paths", "sensitive_files", "api_documentation"]
+    description:
+      "Standard reconnaissance covering critical secrets, common portals, and API specs.",
+    selectedIds: ["common_paths", "sensitive_files", "api_documentation"],
   },
   {
     id: "quick",
     name: "Quick Recon (Top Paths)",
-    description: "Fastest pass targeting admin panels, authentication portals, and exposed dotfiles.",
-    selectedIds: ["common_paths", "sensitive_files"]
+    description:
+      "Fastest pass targeting admin panels, authentication portals, and exposed dotfiles.",
+    selectedIds: ["common_paths", "sensitive_files"],
   },
   {
     id: "directories",
     name: "Directory & Structure Audit",
     description: "Audits folder structures, static assets, and subdirectories.",
-    selectedIds: ["common_paths", "directory_names"]
+    selectedIds: ["common_paths", "directory_names"],
   },
   {
     id: "sensitive_leaks",
     name: "Sensitive Files & Backup Hunt",
     description: "Focused scan targeting SQL dumps, git repositories, .env files, and backups.",
-    selectedIds: ["sensitive_files", "backup_archives"]
+    selectedIds: ["sensitive_files", "backup_archives"],
   },
   {
     id: "full",
     name: "Full Comprehensive Audit",
     description: "Scans all built-in wordlists (over 100+ high-fidelity paths & probes).",
-    selectedIds: ["common_paths", "directory_names", "sensitive_files", "backup_archives", "api_documentation", "debuggers_telemetry"]
+    selectedIds: [
+      "common_paths",
+      "directory_names",
+      "sensitive_files",
+      "backup_archives",
+      "api_documentation",
+      "debuggers_telemetry",
+    ],
   },
   {
     id: "custom",
     name: "Custom Wordlist Only",
     description: "Scans exclusively with user-provided paths from a .txt file or manual input.",
-    selectedIds: []
-  }
+    selectedIds: [],
+  },
 ];
 
 export function computeUniquePaths(selectedIds: string[], customPaths: string[] = []): string[] {
@@ -297,7 +311,9 @@ export async function deleteWordlistFromBackend(id: string): Promise<void> {
   }
 }
 
-export async function generateDynamicWordlistBackend(params: DynamicWordlistParams): Promise<string[]> {
+export async function generateDynamicWordlistBackend(
+  params: DynamicWordlistParams
+): Promise<string[]> {
   try {
     return await invokeTauri<string[]>("generate_dynamic_wordlist", { params });
   } catch (e) {
@@ -310,20 +326,36 @@ export async function exportWordlistToDisk(filename: string, paths: string[]): P
   try {
     return await invokeTauri<string>("export_wordlist_file", { filename, paths });
   } catch (e) {
-    console.warn("Backend export_wordlist_file not available, falling back to browser download:", e);
+    console.warn(
+      "Backend export_wordlist_file not available, falling back to browser download:",
+      e
+    );
     exportWordlistTxt(paths, filename);
     return filename;
   }
 }
-
 
 export function generateDynamicWordlistClient(params: DynamicWordlistParams): string[] {
   const set = new Set<string>();
   const baseWords =
     params.base_words && params.base_words.length > 0
       ? params.base_words
-      : ["admin", "api", "config", "backup", "login", "dashboard", "portal", "user", "auth", "dev", "test", "server"];
-  const directories = params.directories && params.directories.length > 0 ? params.directories : [""];
+      : [
+          "admin",
+          "api",
+          "config",
+          "backup",
+          "login",
+          "dashboard",
+          "portal",
+          "user",
+          "auth",
+          "dev",
+          "test",
+          "server",
+        ];
+  const directories =
+    params.directories && params.directories.length > 0 ? params.directories : [""];
   const prefixes = params.prefixes && params.prefixes.length > 0 ? params.prefixes : [""];
   const extensions = params.extensions || [];
 

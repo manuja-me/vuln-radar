@@ -80,11 +80,14 @@ impl Database {
         )?;
 
         // Seed predefined wordlists if table is empty
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM wordlists", [], |r| r.get(0)).unwrap_or(0);
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM wordlists", [], |r| r.get(0))
+            .unwrap_or(0);
         if count == 0 {
             let defaults = crate::wordlists::get_predefined_records();
             for rec in defaults {
-                let paths_json = serde_json::to_string(&rec.paths).unwrap_or_else(|_| "[]".to_string());
+                let paths_json =
+                    serde_json::to_string(&rec.paths).unwrap_or_else(|_| "[]".to_string());
                 let _ = conn.execute(
                     "INSERT INTO wordlists (id, name, category, description, paths_json, item_count, is_custom, created_at, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -144,21 +147,24 @@ impl Database {
              FROM scans ORDER BY scanned_at DESC LIMIT 50",
         )?;
 
-        let history: Vec<ScanSummary> = stmt.query_map([], |row| {
-            Ok(ScanSummary {
-                id: row.get(0)?,
-                target_url: row.get(1)?,
-                scanned_at: row.get(2)?,
-                status_code: row.get(3)?,
-                security_score: row.get(4)?,
-                total_findings: row.get(5)?,
-                critical_count: row.get(6)?,
-                high_count: row.get(7)?,
-                medium_count: row.get(8)?,
-                low_count: row.get(9)?,
-                info_count: row.get(10)?,
-            })
-        })?.flatten().collect();
+        let history: Vec<ScanSummary> = stmt
+            .query_map([], |row| {
+                Ok(ScanSummary {
+                    id: row.get(0)?,
+                    target_url: row.get(1)?,
+                    scanned_at: row.get(2)?,
+                    status_code: row.get(3)?,
+                    security_score: row.get(4)?,
+                    total_findings: row.get(5)?,
+                    critical_count: row.get(6)?,
+                    high_count: row.get(7)?,
+                    medium_count: row.get(8)?,
+                    low_count: row.get(9)?,
+                    info_count: row.get(10)?,
+                })
+            })?
+            .flatten()
+            .collect();
         Ok(history)
     }
 
@@ -230,11 +236,23 @@ impl Database {
             "UPDATE monitors SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?1",
             params![id],
         )?;
-        let active_int: i32 = conn.query_row("SELECT is_active FROM monitors WHERE id = ?1", params![id], |r| r.get(0)).unwrap_or(0);
+        let active_int: i32 = conn
+            .query_row(
+                "SELECT is_active FROM monitors WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
         Ok(active_int == 1)
     }
 
-    pub fn update_monitor_scan(&self, id: &str, last_scanned_at: &str, next_scan_at: &str, last_score: u32) -> Result<()> {
+    pub fn update_monitor_scan(
+        &self,
+        id: &str,
+        last_scanned_at: &str,
+        next_scan_at: &str,
+        last_score: u32,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "UPDATE monitors SET last_scanned_at = ?1, next_scan_at = ?2, last_score = ?3 WHERE id = ?4",
@@ -249,7 +267,10 @@ impl Database {
             "SELECT id, target_url, interval_hours, last_scanned_at, next_scan_at, last_score, is_active, created_at
              FROM monitors WHERE is_active = 1 AND next_scan_at <= ?1",
         )?;
-        let monitors: Vec<MonitorTarget> = stmt.query_map(params![now_iso], map_monitor_row)?.flatten().collect();
+        let monitors: Vec<MonitorTarget> = stmt
+            .query_map(params![now_iso], map_monitor_row)?
+            .flatten()
+            .collect();
         Ok(monitors)
     }
 

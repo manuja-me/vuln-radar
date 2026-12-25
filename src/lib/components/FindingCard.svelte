@@ -75,7 +75,9 @@
 </script>
 
 <article
-  class="bg-surface-container-low border border-surface-container-high border-l-4 {severityBorders[finding.severity] || 'border-l-surface-container-high'} rounded-lg transition-colors overflow-hidden shadow-2xs"
+  class="bg-surface-container-low border border-surface-container-high border-l-4 {severityBorders[
+    finding.severity
+  ] || 'border-l-surface-container-high'} rounded-lg transition-colors overflow-hidden shadow-2xs"
 >
   <!-- Card Header Row -->
   <button
@@ -119,7 +121,9 @@
 
   <!-- Expanded Section -->
   {#if expanded}
-    <div class="p-4 sm:p-5 border-t border-surface-container-high space-y-4 bg-surface-container-lowest">
+    <div
+      class="p-4 sm:p-5 border-t border-surface-container-high space-y-4 bg-surface-container-lowest"
+    >
       <p class="text-xs text-on-surface-variant leading-relaxed font-sans">
         {finding.description}
       </p>
@@ -144,7 +148,9 @@
             </button>
           </div>
 
-          <div class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-on-surface overflow-x-auto leading-relaxed select-text">
+          <div
+            class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-on-surface overflow-x-auto leading-relaxed select-text"
+          >
             <span class="text-outline"># Diagnostic Security Assessment</span>
             <div class="text-on-surface mt-1 break-all">
               {pocCurl}
@@ -154,30 +160,45 @@
           <span class="text-[10px] font-mono text-outline uppercase tracking-wider font-bold mt-1">
             Server Response Evidence
           </span>
-          <div class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-error overflow-x-auto leading-relaxed select-text max-h-48">
+          <div
+            class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-error overflow-x-auto leading-relaxed select-text max-h-48"
+          >
             {#if finding.evidence}
-              <pre class="whitespace-pre-wrap break-all font-mono"><code>{finding.evidence}</code></pre>
+              <pre class="whitespace-pre-wrap break-all font-mono"><code>{finding.evidence}</code
+                ></pre>
             {:else}
-              <span class="text-outline">No explicit payload evidence string recorded for this finding.</span>
+              <span class="text-outline">
+                No explicit payload evidence string recorded for this finding.
+              </span>
             {/if}
           </div>
         </div>
 
         <!-- Right Column: Remediation Blueprint & Configuration Patch -->
-        <div class="lg:col-span-6 flex flex-col justify-between gap-3 bg-surface-container-low p-4 rounded-lg border border-surface-container-high">
+        <div
+          class="lg:col-span-6 flex flex-col justify-between gap-3 bg-surface-container-low p-4 rounded-lg border border-surface-container-high"
+        >
           <div class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between">
-              <span class="text-[11px] font-mono text-on-surface font-bold uppercase tracking-wider">
+              <span
+                class="text-[11px] font-mono text-on-surface font-bold uppercase tracking-wider"
+              >
                 Remediation Blueprint
               </span>
-              <span class="px-2 py-0.5 text-[9px] font-mono bg-tertiary/10 text-tertiary border border-tertiary/30 rounded uppercase font-bold">
+              <span
+                class="px-2 py-0.5 text-[9px] font-mono bg-tertiary/10 text-tertiary border border-tertiary/30 rounded uppercase font-bold"
+              >
                 Safe Configuration Patch
               </span>
             </div>
 
             <!-- Impact Summary -->
-            <div class="text-[11px] font-sans text-on-surface-variant leading-relaxed bg-error/5 border border-error/20 rounded p-2.5">
-              <strong class="font-mono text-[10px] uppercase block mb-1 text-error">Security Impact:</strong>
+            <div
+              class="text-[11px] font-sans text-on-surface-variant leading-relaxed bg-error/5 border border-error/20 rounded p-2.5"
+            >
+              <strong class="font-mono text-[10px] uppercase block mb-1 text-error">
+                Security Impact:
+              </strong>
               {finding.impact}
             </div>
 
@@ -186,14 +207,18 @@
               <span class="font-mono text-[10px] text-outline uppercase font-bold">
                 Security Remediation Directive
               </span>
-              <div class="bg-surface-container-lowest border border-surface-container-high rounded p-3 font-mono text-xs text-tertiary overflow-x-auto leading-relaxed select-text max-h-40">
+              <div
+                class="bg-surface-container-lowest border border-surface-container-high rounded p-3 font-mono text-xs text-tertiary overflow-x-auto leading-relaxed select-text max-h-40"
+              >
                 <pre class="whitespace-pre-wrap break-all"><code>{finding.remediation}</code></pre>
               </div>
             </div>
           </div>
 
           <!-- Bottom Action Buttons in Blueprint -->
-          <div class="flex items-center justify-between pt-2.5 border-t border-surface-container-high">
+          <div
+            class="flex items-center justify-between pt-2.5 border-t border-surface-container-high"
+          >
             <button
               type="button"
               onclick={copyAiPrompt}

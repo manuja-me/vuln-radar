@@ -70,14 +70,7 @@ export interface ScanSummary {
 }
 
 export type WordlistCategory =
-  | "all"
-  | "paths"
-  | "directories"
-  | "files"
-  | "api"
-  | "backups"
-  | "debug"
-  | "custom";
+  "all" | "paths" | "directories" | "files" | "api" | "backups" | "debug" | "custom";
 
 export interface WordlistItem {
   id: string;
@@ -236,4 +229,3 @@ export type SwissTheme = "swiss-dark" | "swiss-light";
 export interface ThemeState {
   current: SwissTheme;
 }
-

@@ -104,11 +104,13 @@
       .then(({ getCurrentWindow }) => {
         try {
           const win = getCurrentWindow();
-          win.onResized(() => {
-            checkMaximized();
-          }).then((u) => {
-            unlisten = u;
-          });
+          win
+            .onResized(() => {
+              checkMaximized();
+            })
+            .then((u) => {
+              unlisten = u;
+            });
         } catch {}
       })
       .catch(() => {});
@@ -133,23 +135,34 @@
   <div data-tauri-drag-region class="flex items-center gap-2.5 px-3 h-full min-w-0">
     <div class="flex items-center gap-2 pointer-events-none">
       <img src="/favicon.png" alt="VulnRadar" class="h-4 w-4 object-contain flex-shrink-0" />
-      <span class="font-mono text-xs font-black uppercase tracking-wider text-on-surface">VulnRadar</span>
-      <span class="font-mono text-[10px] text-outline px-1 py-0.2 bg-surface-container-high rounded hidden sm:inline">
+      <span class="font-mono text-xs font-black uppercase tracking-wider text-on-surface">
+        VulnRadar
+      </span>
+      <span
+        class="font-mono text-[10px] text-outline px-1 py-0.2 bg-surface-container-high rounded hidden sm:inline"
+      >
         v{currentVersion}
       </span>
     </div>
 
     <!-- Active Workspace Breadcrumb -->
     <div class="h-3.5 w-px bg-surface-container-high hidden md:block"></div>
-    <div class="hidden md:flex items-center gap-1.5 font-mono text-[11px] text-outline pointer-events-none">
+    <div
+      class="hidden md:flex items-center gap-1.5 font-mono text-[11px] text-outline pointer-events-none"
+    >
       <span class="text-primary font-bold">//</span>
-      <span class="tracking-wide uppercase text-on-surface/80">{workspaceNames[currentWorkspace] || "WORKSPACE"}</span>
+      <span class="tracking-wide uppercase text-on-surface/80">
+        {workspaceNames[currentWorkspace] || "WORKSPACE"}
+      </span>
     </div>
   </div>
 
   <!-- Center Area: Draggable Space & Window Title -->
   <div data-tauri-drag-region class="flex-1 h-full flex items-center justify-center px-4 min-w-0">
-    <span data-tauri-drag-region class="font-mono text-[11px] text-outline/60 truncate pointer-events-none select-none">
+    <span
+      data-tauri-drag-region
+      class="font-mono text-[11px] text-outline/60 truncate pointer-events-none select-none"
+    >
       VulnRadar — Enterprise Security Posture & Vulnerability Scanner
     </span>
   </div>
@@ -187,7 +200,14 @@
       title="Minimize"
       aria-label="Minimize Window"
     >
-      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <svg
+        class="w-3.5 h-3.5"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+      >
         <line x1="4" y1="12" x2="20" y2="12" />
       </svg>
     </button>

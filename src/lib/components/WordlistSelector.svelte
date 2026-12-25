@@ -69,7 +69,9 @@
   let saveFeedbackMessage = $state<string | null>(null);
 
   // Dynamic Generator Form State
-  let genBaseWords = $state<string>("admin, api, config, backup, login, user, portal, auth, dev, test");
+  let genBaseWords = $state<string>(
+    "admin, api, config, backup, login, user, portal, auth, dev, test"
+  );
   let genDirectories = $state<string>("api/, v1/, config/, backup/, internal/");
   let genExtensions = $state<string>("json, sql, php, env, yml, bak");
   let genIncludeDotfiles = $state<boolean>(true);
@@ -115,9 +117,7 @@
   }
 
   // Calculate unique combined paths
-  const totalUniquePaths = $derived(
-    computeUniquePaths(config.selectedIds, config.customPaths)
-  );
+  const totalUniquePaths = $derived(computeUniquePaths(config.selectedIds, config.customPaths));
 
   // Filter wordlists based on category dropdown & search query
   const filteredWordlists = $derived(
@@ -414,7 +414,9 @@
 <div class="flex flex-col gap-4 font-mono text-[var(--color-text-body)]">
   <!-- Toast / Feedback Bar -->
   {#if saveFeedbackMessage}
-    <div class="px-3.5 py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center justify-between gap-2 animate-fade-in">
+    <div
+      class="px-3.5 py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center justify-between gap-2 animate-fade-in"
+    >
       <div class="flex items-center gap-2">
         <Check class="w-3.5 h-3.5 text-emerald-400" />
         <span>{saveFeedbackMessage}</span>
@@ -430,12 +432,17 @@
   {/if}
 
   <!-- Top Control Bar: Category Dropdown, Preset Selector, Search & Stats -->
-  <div class="p-4 bg-[var(--color-surface)] border border-[var(--color-hairline)] flex flex-col gap-3">
+  <div
+    class="p-4 bg-[var(--color-surface)] border border-[var(--color-hairline)] flex flex-col gap-3"
+  >
     <!-- Row 1: Dropdown Selectors & Actions -->
     <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
       <!-- Category Filter Dropdown -->
       <div class="flex flex-col sm:flex-row items-start sm:items-center gap-2 flex-1">
-        <label for="wordlist-cat-select" class="text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)] flex items-center gap-1.5 flex-shrink-0">
+        <label
+          for="wordlist-cat-select"
+          class="text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)] flex items-center gap-1.5 flex-shrink-0"
+        >
           <ListFilter class="w-3.5 h-3.5 text-[var(--color-signal-red)]" />
           <span>Category:</span>
         </label>
@@ -455,7 +462,10 @@
         </select>
 
         <!-- Preset Selection Dropdown -->
-        <label for="wordlist-preset-select" class="text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)] flex items-center gap-1.5 flex-shrink-0 sm:ml-2">
+        <label
+          for="wordlist-preset-select"
+          class="text-xs font-bold uppercase tracking-wider text-[var(--color-text-muted)] flex items-center gap-1.5 flex-shrink-0 sm:ml-2"
+        >
           <Sparkles class="w-3.5 h-3.5 text-amber-500" />
           <span>Preset:</span>
         </label>
@@ -501,10 +511,14 @@
     </div>
 
     <!-- Row 2: Search Input & Generator / File Actions -->
-    <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-[var(--color-hairline)]">
+    <div
+      class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-[var(--color-hairline)]"
+    >
       <!-- Search Filter -->
       <div class="relative flex-1">
-        <Search class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] pointer-events-none" />
+        <Search
+          class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] pointer-events-none"
+        />
         <input
           type="text"
           bind:value={searchQuery}
@@ -522,7 +536,9 @@
             showGeneratorPanel = !showGeneratorPanel;
             if (showGeneratorPanel && genResults.length === 0) handleGenerateDynamic();
           }}
-          class="px-2.5 py-1.5 text-xs font-bold uppercase border border-[var(--color-hairline)] flex items-center gap-1.5 transition-colors cursor-pointer {showGeneratorPanel ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]' : 'bg-[var(--color-canvas)] hover:bg-[var(--color-surface-hover)] text-amber-500'}"
+          class="px-2.5 py-1.5 text-xs font-bold uppercase border border-[var(--color-hairline)] flex items-center gap-1.5 transition-colors cursor-pointer {showGeneratorPanel
+            ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
+            : 'bg-[var(--color-canvas)] hover:bg-[var(--color-surface-hover)] text-amber-500'}"
           title="Dynamic Wordlist Generator Engine"
         >
           <Wand2 class="w-3 h-3 text-amber-500" />
@@ -536,12 +552,7 @@
         >
           <Upload class="w-3 h-3 text-[var(--color-signal-red)]" />
           <span>LOAD .TXT</span>
-          <input
-            type="file"
-            accept=".txt"
-            onchange={handleFileUpload}
-            class="hidden"
-          />
+          <input type="file" accept=".txt" onchange={handleFileUpload} class="hidden" />
         </label>
 
         <button
@@ -557,7 +568,9 @@
         <button
           type="button"
           onclick={() => (showCustomPanel = !showCustomPanel)}
-          class="px-2.5 py-1.5 text-xs font-bold uppercase border border-[var(--color-hairline)] flex items-center gap-1.5 transition-colors cursor-pointer {showCustomPanel ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]' : 'bg-[var(--color-canvas)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-headline)]'}"
+          class="px-2.5 py-1.5 text-xs font-bold uppercase border border-[var(--color-hairline)] flex items-center gap-1.5 transition-colors cursor-pointer {showCustomPanel
+            ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
+            : 'bg-[var(--color-canvas)] hover:bg-[var(--color-surface-hover)] text-[var(--color-text-headline)]'}"
           title="Toggle custom wordlist editor"
         >
           <Plus class="w-3 h-3" />
@@ -569,25 +582,35 @@
 
   <!-- Dynamic Wordlist Generator Panel (Backend Service) -->
   {#if showGeneratorPanel}
-    <div class="p-4 bg-[var(--color-surface)] border border-[var(--color-hairline)] border-l-2 border-l-amber-500 flex flex-col gap-4 animate-fade-in">
+    <div
+      class="p-4 bg-[var(--color-surface)] border border-[var(--color-hairline)] border-l-2 border-l-amber-500 flex flex-col gap-4 animate-fade-in"
+    >
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="text-xs font-bold uppercase tracking-tight text-[var(--color-text-headline)] flex items-center gap-2">
+          <h3
+            class="text-xs font-bold uppercase tracking-tight text-[var(--color-text-headline)] flex items-center gap-2"
+          >
             <Wand2 class="w-3.5 h-3.5 text-amber-500" />
             <span>Backend Dynamic Wordlist Generator</span>
           </h3>
           <p class="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-            Generates permutations from base keywords, directory prefixes, and file extensions using the Rust engine.
+            Generates permutations from base keywords, directory prefixes, and file extensions using
+            the Rust engine.
           </p>
         </div>
-        <span class="text-[10px] font-mono uppercase px-2 py-0.5 bg-amber-500/10 text-amber-400 border border-amber-500/30">
+        <span
+          class="text-[10px] font-mono uppercase px-2 py-0.5 bg-amber-500/10 text-amber-400 border border-amber-500/30"
+        >
           ALGORITHMIC PERMUTATION
         </span>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div>
-          <label for="gen-keywords" class="text-[11px] font-bold text-[var(--color-text-muted)] uppercase block mb-1">
+          <label
+            for="gen-keywords"
+            class="text-[11px] font-bold text-[var(--color-text-muted)] uppercase block mb-1"
+          >
             Base Keywords (comma-separated):
           </label>
           <input
@@ -599,7 +622,10 @@
         </div>
 
         <div>
-          <label for="gen-directories" class="text-[11px] font-bold text-[var(--color-text-muted)] uppercase block mb-1">
+          <label
+            for="gen-directories"
+            class="text-[11px] font-bold text-[var(--color-text-muted)] uppercase block mb-1"
+          >
             Directory Prefixes (comma-separated):
           </label>
           <input
@@ -611,7 +637,10 @@
         </div>
 
         <div>
-          <label for="gen-extensions" class="text-[11px] font-bold text-[var(--color-text-muted)] uppercase block mb-1">
+          <label
+            for="gen-extensions"
+            class="text-[11px] font-bold text-[var(--color-text-muted)] uppercase block mb-1"
+          >
             Extensions (comma-separated):
           </label>
           <input
@@ -630,7 +659,9 @@
             bind:checked={genIncludeDotfiles}
             class="rounded-none accent-amber-500"
           />
-          <span class="text-[var(--color-text-body)]">Include dotfile variants (e.g., <code>/.env</code>, <code>/.git/</code>)</span>
+          <span class="text-[var(--color-text-body)]">
+            Include dotfile variants (e.g., <code>/.env</code>, <code>/.git/</code>)
+          </span>
         </label>
 
         <label class="flex items-center gap-2 cursor-pointer select-none">
@@ -639,11 +670,15 @@
             bind:checked={genIncludeBackups}
             class="rounded-none accent-amber-500"
           />
-          <span class="text-[var(--color-text-body)]">Include backup suffixes (e.g., <code>.bak</code>, <code>.old</code>, <code>~</code>)</span>
+          <span class="text-[var(--color-text-body)]">
+            Include backup suffixes (e.g., <code>.bak</code>, <code>.old</code>, <code>~</code>)
+          </span>
         </label>
       </div>
 
-      <div class="flex items-center justify-between pt-2 border-t border-[var(--color-hairline)] flex-wrap gap-2">
+      <div
+        class="flex items-center justify-between pt-2 border-t border-[var(--color-hairline)] flex-wrap gap-2"
+      >
         <div class="flex items-center gap-2">
           <button
             type="button"
@@ -705,9 +740,15 @@
 
       <!-- Preview strip of generated paths -->
       {#if genResults.length > 0}
-        <div class="max-h-28 overflow-y-auto bg-[var(--color-canvas)] border border-[var(--color-hairline)] p-2 grid grid-cols-2 sm:grid-cols-4 gap-1 text-[10px]">
+        <div
+          class="max-h-28 overflow-y-auto bg-[var(--color-canvas)] border border-[var(--color-hairline)] p-2 grid grid-cols-2 sm:grid-cols-4 gap-1 text-[10px]"
+        >
           {#each genResults.slice(0, 40) as path}
-            <span class="truncate text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)] font-mono">{path}</span>
+            <span
+              class="truncate text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)] font-mono"
+            >
+              {path}
+            </span>
           {/each}
           {#if genResults.length > 40}
             <span class="text-amber-500 font-bold">+{genResults.length - 40} more...</span>
@@ -719,15 +760,20 @@
 
   <!-- Custom Wordlist Accordion Panel -->
   {#if showCustomPanel}
-    <div class="p-4 bg-[var(--color-surface)] border border-[var(--color-hairline)] border-l-2 border-l-[var(--color-signal-red)] flex flex-col gap-3 animate-fade-in">
+    <div
+      class="p-4 bg-[var(--color-surface)] border border-[var(--color-hairline)] border-l-2 border-l-[var(--color-signal-red)] flex flex-col gap-3 animate-fade-in"
+    >
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="text-xs font-bold uppercase tracking-tight text-[var(--color-text-headline)] flex items-center gap-2">
+          <h3
+            class="text-xs font-bold uppercase tracking-tight text-[var(--color-text-headline)] flex items-center gap-2"
+          >
             <FileText class="w-3.5 h-3.5 text-[var(--color-signal-red)]" />
             <span>Custom Target Paths & Wordlist Editor</span>
           </h3>
           <p class="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-            Enter one path per line or load a .txt file. Stored dynamically in memory and optionally persisted to database.
+            Enter one path per line or load a .txt file. Stored dynamically in memory and optionally
+            persisted to database.
           </p>
         </div>
         <button
@@ -752,7 +798,9 @@
       ></textarea>
 
       <!-- Save custom paths to SQLite & File System -->
-      <div class="p-3 bg-[var(--color-canvas)] border border-[var(--color-hairline)] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div
+        class="p-3 bg-[var(--color-canvas)] border border-[var(--color-hairline)] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3"
+      >
         <div class="flex items-center gap-2 flex-1">
           <input
             type="text"
@@ -788,7 +836,11 @@
       </div>
 
       <div class="flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">
-        <span>Parsed: <strong class="text-[var(--color-text-headline)]">{config.customPaths.length}</strong> unique targets</span>
+        <span>
+          Parsed: <strong class="text-[var(--color-text-headline)]">
+            {config.customPaths.length}
+          </strong> unique targets
+        </span>
         <span>Storage: SQLite WAL + Filesystem <code>wordlists/</code> directory</span>
       </div>
     </div>
@@ -797,8 +849,12 @@
   <!-- Wordlists Checkbox Selection Grid -->
   <div class="flex flex-col gap-2.5">
     {#if filteredWordlists.length === 0}
-      <div class="p-8 text-center bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-muted)]">
-        <p class="text-xs font-mono uppercase">No wordlists match the current category or search criteria.</p>
+      <div
+        class="p-8 text-center bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-muted)]"
+      >
+        <p class="text-xs font-mono uppercase">
+          No wordlists match the current category or search criteria.
+        </p>
         <button
           type="button"
           onclick={() => {
@@ -818,7 +874,9 @@
         {@const colorClass = getCategoryColor(wordlist.category)}
 
         <div
-          class="border transition-colors bg-[var(--color-surface)] {selected ? 'border-[var(--color-hairline-strong)] bg-[var(--color-surface)]' : 'border-[var(--color-hairline)] opacity-80 hover:opacity-100'}"
+          class="border transition-colors bg-[var(--color-surface)] {selected
+            ? 'border-[var(--color-hairline-strong)] bg-[var(--color-surface)]'
+            : 'border-[var(--color-hairline)] opacity-80 hover:opacity-100'}"
         >
           <!-- Item Card Header / Main Row -->
           <div class="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -831,7 +889,9 @@
                 aria-checked={selected}
                 aria-label={`Select ${wordlist.name}`}
                 onclick={() => toggleWordlist(wordlist.id)}
-                class="mt-0.5 p-1 rounded-none border transition-colors cursor-pointer flex-shrink-0 {selected ? 'bg-[var(--color-signal-red)] border-[var(--color-signal-red)] text-white' : 'bg-[var(--color-canvas)] border-[var(--color-hairline)] text-transparent hover:border-[var(--color-text-muted)]'}"
+                class="mt-0.5 p-1 rounded-none border transition-colors cursor-pointer flex-shrink-0 {selected
+                  ? 'bg-[var(--color-signal-red)] border-[var(--color-signal-red)] text-white'
+                  : 'bg-[var(--color-canvas)] border-[var(--color-hairline)] text-transparent hover:border-[var(--color-text-muted)]'}"
               >
                 <Check class="w-3.5 h-3.5" />
               </button>
@@ -853,13 +913,17 @@
                   </span>
 
                   <!-- Path count badge -->
-                  <span class="px-1.5 py-0.2 text-[9px] font-bold uppercase bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-muted)]">
+                  <span
+                    class="px-1.5 py-0.2 text-[9px] font-bold uppercase bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-muted)]"
+                  >
                     {wordlist.paths.length} PATHS
                   </span>
 
                   <!-- Custom User List indicator -->
                   {#if wordlist.isCustom}
-                    <span class="px-1.5 py-0.2 text-[9px] font-bold uppercase bg-amber-500/10 text-amber-500 border border-amber-500/30">
+                    <span
+                      class="px-1.5 py-0.2 text-[9px] font-bold uppercase bg-amber-500/10 text-amber-500 border border-amber-500/30"
+                    >
                       SAVED IN DB
                     </span>
                   {/if}
@@ -873,7 +937,9 @@
                 <!-- Sample Preview Pills -->
                 <div class="flex items-center gap-1.5 flex-wrap mt-1">
                   {#each wordlist.paths.slice(0, 4) as path}
-                    <code class="px-1.5 py-0.5 text-[10px] bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-headline)]">
+                    <code
+                      class="px-1.5 py-0.5 text-[10px] bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-headline)]"
+                    >
                       {path}
                     </code>
                   {/each}
@@ -945,7 +1011,9 @@
 
           <!-- Expanded Inline Inspector / Path Viewer -->
           {#if isExpanded}
-            <div class="border-t border-[var(--color-hairline)] bg-[var(--color-canvas)] p-3 text-xs animate-fade-in">
+            <div
+              class="border-t border-[var(--color-hairline)] bg-[var(--color-canvas)] p-3 text-xs animate-fade-in"
+            >
               <div class="flex items-center justify-between mb-2">
                 <span class="text-[10px] uppercase font-bold text-[var(--color-text-muted)]">
                   Complete Manifest ({wordlist.paths.length} entries)
@@ -954,10 +1022,18 @@
                   Disk sync: <code>wordlists/{wordlist.id}.txt</code>
                 </span>
               </div>
-              <div class="max-h-48 overflow-y-auto border border-[var(--color-hairline)] bg-[var(--color-surface)] p-2 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1">
+              <div
+                class="max-h-48 overflow-y-auto border border-[var(--color-hairline)] bg-[var(--color-surface)] p-2 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1"
+              >
                 {#each wordlist.paths as p, idx}
-                  <div class="flex items-center gap-2 text-[11px] font-mono py-0.5 px-1 hover:bg-[var(--color-canvas)]">
-                    <span class="text-[9px] text-[var(--color-text-muted)] w-5 text-right select-none">{idx + 1}</span>
+                  <div
+                    class="flex items-center gap-2 text-[11px] font-mono py-0.5 px-1 hover:bg-[var(--color-canvas)]"
+                  >
+                    <span
+                      class="text-[9px] text-[var(--color-text-muted)] w-5 text-right select-none"
+                    >
+                      {idx + 1}
+                    </span>
                     <span class="text-[var(--color-text-headline)] truncate">{p}</span>
                   </div>
                 {/each}
@@ -970,7 +1046,9 @@
   </div>
 
   <!-- Bottom Summary & Status Bar -->
-  <div class="p-3 bg-[var(--color-surface)] border border-[var(--color-hairline)] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+  <div
+    class="p-3 bg-[var(--color-surface)] border border-[var(--color-hairline)] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
+  >
     <div class="flex items-center gap-3 flex-wrap">
       <div class="flex items-center gap-1.5">
         <span class="w-2 h-2 rounded-none bg-[var(--color-signal-red)]"></span>
@@ -980,7 +1058,9 @@
       </div>
       <span class="text-[var(--color-text-muted)]">/</span>
       <div class="text-[var(--color-text-muted)]">
-        TOTAL UNIQUE TARGETS: <strong class="text-[var(--color-text-headline)]">{totalUniquePaths.length}</strong> PATHS
+        TOTAL UNIQUE TARGETS: <strong class="text-[var(--color-text-headline)]">
+          {totalUniquePaths.length}
+        </strong> PATHS
       </div>
       {#if config.customPaths.length > 0}
         <span class="text-[var(--color-text-muted)]">/</span>
@@ -990,7 +1070,9 @@
       {/if}
     </div>
 
-    <div class="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)] uppercase tracking-wider">
+    <div
+      class="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)] uppercase tracking-wider"
+    >
       <Database class="w-3 h-3 text-[var(--color-signal-red)]" />
       <span>STORAGE: SQLITE WAL + DISK .TXT</span>
     </div>

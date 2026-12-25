@@ -1,10 +1,5 @@
 <script lang="ts">
-  import type {
-    MonitorTarget,
-    ScanOptions,
-    ScanReport,
-    WordlistConfig,
-  } from "$lib/types";
+  import type { MonitorTarget, ScanOptions, ScanReport, WordlistConfig } from "$lib/types";
   import WordlistSelector from "./WordlistSelector.svelte";
   import {
     Sliders,
@@ -73,7 +68,9 @@
     onClose?: () => void;
   } = $props();
 
-  let currentTab = $state<"params" | "ports" | "watchdog" | "wordlists" | "shortcuts" | "data" | "updates">("params");
+  let currentTab = $state<
+    "params" | "ports" | "watchdog" | "wordlists" | "shortcuts" | "data" | "updates"
+  >("params");
 
   // Sync activeTab when changed from parent
   $effect(() => {
@@ -187,17 +184,25 @@
     if (!iso) return "Never";
     try {
       const d = new Date(iso);
-      return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      return (
+        d.toLocaleDateString() +
+        " " +
+        d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      );
     } catch {
       return iso;
     }
   }
 
   function getScoreBadge(score?: number | null) {
-    if (score === undefined || score === null) return "bg-[var(--color-canvas)] text-[var(--color-text-muted)] border border-[var(--color-hairline)] rounded-none";
-    if (score >= 85) return "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 rounded-none";
-    if (score >= 70) return "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 rounded-none";
-    if (score >= 50) return "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 rounded-none";
+    if (score === undefined || score === null)
+      return "bg-[var(--color-canvas)] text-[var(--color-text-muted)] border border-[var(--color-hairline)] rounded-none";
+    if (score >= 85)
+      return "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 rounded-none";
+    if (score >= 70)
+      return "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 rounded-none";
+    if (score >= 50)
+      return "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 rounded-none";
     return "bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30 rounded-none";
   }
 
@@ -218,23 +223,25 @@
   // Derived indicators
   const hasCustomParams = $derived(
     !!(
-      (headerRows.filter((r) => r.key.trim().length > 0).length > 0) ||
+      headerRows.filter((r) => r.key.trim().length > 0).length > 0 ||
       userAgentInput.trim() ||
       timeoutSeconds !== 15 ||
       includeSubdomains === false
     )
   );
 
-  const activeMonitorsCount = $derived(
-    monitors.filter((m) => m.is_active).length
-  );
+  const activeMonitorsCount = $derived(monitors.filter((m) => m.is_active).length);
 </script>
 
 <div class="flex flex-col w-full max-w-7xl mx-auto pb-10 animate-fade-in flex-1">
   <!-- Top Workspace Header -->
-  <section class="bg-surface-container rounded-t-lg p-4 sm:p-5 flex items-center justify-between border border-surface-container-high border-b-0 shadow-xs">
+  <section
+    class="bg-surface-container rounded-t-lg p-4 sm:p-5 flex items-center justify-between border border-surface-container-high border-b-0 shadow-xs"
+  >
     <div class="flex items-center gap-3">
-      <div class="w-9 h-9 rounded bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary shrink-0">
+      <div
+        class="w-9 h-9 rounded bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary shrink-0"
+      >
         <Sliders class="w-4 h-4" />
       </div>
       <div>
@@ -242,7 +249,9 @@
           <h2 class="text-sm font-black text-on-surface uppercase tracking-tight font-mono">
             Settings & Engine Configuration
           </h2>
-          <span class="px-1.5 py-0.2 text-[10px] bg-surface-container-lowest text-outline rounded font-mono border border-surface-container-high uppercase font-bold">
+          <span
+            class="px-1.5 py-0.2 text-[10px] bg-surface-container-lowest text-outline rounded font-mono border border-surface-container-high uppercase font-bold"
+          >
             VULNRADAR
           </span>
         </div>
@@ -266,13 +275,20 @@
   </section>
 
   <!-- Main Dual-Pane Container -->
-  <div class="flex-1 flex flex-col md:flex-row min-h-[640px] bg-surface-container-low border border-surface-container-high rounded-b-lg overflow-hidden shadow-sm">
+  <div
+    class="flex-1 flex flex-col md:flex-row min-h-[640px] bg-surface-container-low border border-surface-container-high rounded-b-lg overflow-hidden shadow-sm"
+  >
     <!-- Left Navigation Rail -->
-    <nav class="w-full md:w-56 bg-surface-container border-b md:border-b-0 md:border-r border-surface-container-high p-3 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto shrink-0 font-mono">
+    <nav
+      class="w-full md:w-56 bg-surface-container border-b md:border-b-0 md:border-r border-surface-container-high p-3 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto shrink-0 font-mono"
+    >
       <button
         type="button"
         onclick={() => (currentTab = "params")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab === 'params' ? 'bg-on-surface text-surface-container-lowest font-black' : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        'params'
+          ? 'bg-on-surface text-surface-container-lowest font-black'
+          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Sliders class="w-3.5 h-3.5" />
@@ -286,7 +302,10 @@
       <button
         type="button"
         onclick={() => (currentTab = "ports")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab === 'ports' ? 'bg-on-surface text-surface-container-lowest font-black' : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        'ports'
+          ? 'bg-on-surface text-surface-container-lowest font-black'
+          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Server class="w-3.5 h-3.5" />
@@ -300,14 +319,19 @@
       <button
         type="button"
         onclick={() => (currentTab = "watchdog")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab === 'watchdog' ? 'bg-on-surface text-surface-container-lowest font-black' : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        'watchdog'
+          ? 'bg-on-surface text-surface-container-lowest font-black'
+          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Activity class="w-3.5 h-3.5" />
           <span>03/WATCHDOG</span>
         </div>
         {#if activeMonitorsCount > 0}
-          <span class="px-1.5 py-0.2 text-[10px] font-mono rounded bg-surface-container-lowest text-on-surface border border-surface-container-high">
+          <span
+            class="px-1.5 py-0.2 text-[10px] font-mono rounded bg-surface-container-lowest text-on-surface border border-surface-container-high"
+          >
             {activeMonitorsCount}
           </span>
         {/if}
@@ -316,14 +340,19 @@
       <button
         type="button"
         onclick={() => (currentTab = "wordlists")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab === 'wordlists' ? 'bg-on-surface text-surface-container-lowest font-black' : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        'wordlists'
+          ? 'bg-on-surface text-surface-container-lowest font-black'
+          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <ListFilter class="w-3.5 h-3.5" />
           <span>04/WORDLISTS</span>
         </div>
         {#if wordlistConfig.selectedIds.length > 0}
-          <span class="px-1.5 py-0.2 text-[10px] font-mono rounded bg-surface-container-lowest text-on-surface border border-surface-container-high">
+          <span
+            class="px-1.5 py-0.2 text-[10px] font-mono rounded bg-surface-container-lowest text-on-surface border border-surface-container-high"
+          >
             {wordlistConfig.selectedIds.length}
           </span>
         {/if}
@@ -332,7 +361,10 @@
       <button
         type="button"
         onclick={() => (currentTab = "shortcuts")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab === 'shortcuts' ? 'bg-on-surface text-surface-container-lowest font-black' : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        'shortcuts'
+          ? 'bg-on-surface text-surface-container-lowest font-black'
+          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Keyboard class="w-3.5 h-3.5" />
@@ -346,7 +378,10 @@
       <button
         type="button"
         onclick={() => (currentTab = "data")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab === 'data' ? 'bg-on-surface text-surface-container-lowest font-black' : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        'data'
+          ? 'bg-on-surface text-surface-container-lowest font-black'
+          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Database class="w-3.5 h-3.5" />
@@ -360,14 +395,18 @@
       <button
         type="button"
         onclick={() => (currentTab = "updates")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab === 'updates' ? 'bg-on-surface text-surface-container-lowest font-black' : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        'updates'
+          ? 'bg-on-surface text-surface-container-lowest font-black'
+          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Sparkles class="w-3.5 h-3.5 text-primary" />
           <span>07/UPDATES</span>
         </div>
         {#if hasUpdateAvailable}
-          <span class="w-2 h-2 rounded-full bg-primary animate-pulse" title="Update available"></span>
+          <span class="w-2 h-2 rounded-full bg-primary animate-pulse" title="Update available"
+          ></span>
         {/if}
       </button>
     </nav>
@@ -375,7 +414,6 @@
     <!-- Right Expansive Content Workspace -->
     <div class="flex-1 min-w-0 flex flex-col bg-surface-container-lowest overflow-hidden">
       <div class="flex-1 overflow-y-auto p-5 sm:p-6 md:p-8 space-y-6">
-
         <!-- 01/PARAMETERS TAB -->
         {#if currentTab === "params"}
           <div class="space-y-6 animate-fade-in">
@@ -434,7 +472,10 @@
 
             <!-- User-Agent Input -->
             <div class="space-y-1.5">
-              <label for="settings-user-agent" class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
+              <label
+                for="settings-user-agent"
+                class="text-xs font-bold uppercase tracking-wider text-outline font-mono"
+              >
                 Custom User-Agent Identifier
               </label>
               <input
@@ -449,7 +490,10 @@
             <!-- Timeout & Scope Controls -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div class="space-y-1.5">
-                <label for="settings-timeout" class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
+                <label
+                  for="settings-timeout"
+                  class="text-xs font-bold uppercase tracking-wider text-outline font-mono"
+                >
                   HTTP Request Timeout (Seconds)
                 </label>
                 <input
@@ -463,7 +507,9 @@
               </div>
 
               <div class="space-y-1.5 flex flex-col justify-end">
-                <label class="flex items-center gap-2.5 p-2 bg-surface-container rounded border border-surface-container-high cursor-pointer hover:bg-surface-container-highest transition-colors">
+                <label
+                  class="flex items-center gap-2.5 p-2 bg-surface-container rounded border border-surface-container-high cursor-pointer hover:bg-surface-container-highest transition-colors"
+                >
                   <input
                     type="checkbox"
                     bind:checked={includeSubdomains}
@@ -477,7 +523,7 @@
             </div>
           </div>
 
-        <!-- 02/PORTS TAB -->
+          <!-- 02/PORTS TAB -->
         {:else if currentTab === "ports"}
           <div class="space-y-6 animate-fade-in">
             <div>
@@ -490,7 +536,9 @@
             </div>
 
             <div class="space-y-4">
-              <label class="flex items-center gap-2.5 p-3 bg-surface-container rounded border border-surface-container-high cursor-pointer hover:bg-surface-container-highest transition-colors">
+              <label
+                class="flex items-center gap-2.5 p-3 bg-surface-container rounded border border-surface-container-high cursor-pointer hover:bg-surface-container-highest transition-colors"
+              >
                 <input
                   type="checkbox"
                   bind:checked={enablePortScan}
@@ -507,22 +555,22 @@
               </label>
 
               {#if enablePortScan}
-                <div class="space-y-4 p-4 bg-surface-container rounded border border-surface-container-high animate-fade-in">
+                <div
+                  class="space-y-4 p-4 bg-surface-container rounded border border-surface-container-high animate-fade-in"
+                >
                   <div class="space-y-1.5">
                     <span class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
                       Port Profile Preset
                     </span>
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {#each [
-                        { id: "top20", label: "Top 20 Critical" },
-                        { id: "top100", label: "Top 100 Common" },
-                        { id: "databases", label: "Databases & Cache" },
-                        { id: "custom", label: "Custom Ports" }
-                      ] as profile}
+                      {#each [{ id: "top20", label: "Top 20 Critical" }, { id: "top100", label: "Top 100 Common" }, { id: "databases", label: "Databases & Cache" }, { id: "custom", label: "Custom Ports" }] as profile}
                         <button
                           type="button"
                           onclick={() => (portScanProfile = profile.id)}
-                          class="p-2.5 rounded text-xs font-mono font-bold uppercase text-center border transition-colors cursor-pointer {portScanProfile === profile.id ? 'bg-primary text-on-primary border-primary shadow-xs' : 'bg-surface-container-lowest text-outline hover:text-on-surface border-surface-container-high'}"
+                          class="p-2.5 rounded text-xs font-mono font-bold uppercase text-center border transition-colors cursor-pointer {portScanProfile ===
+                          profile.id
+                            ? 'bg-primary text-on-primary border-primary shadow-xs'
+                            : 'bg-surface-container-lowest text-outline hover:text-on-surface border-surface-container-high'}"
                         >
                           {profile.label}
                         </button>
@@ -532,7 +580,10 @@
 
                   {#if portScanProfile === "custom"}
                     <div class="space-y-1.5 animate-fade-in">
-                      <label for="settings-custom-ports" class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
+                      <label
+                        for="settings-custom-ports"
+                        class="text-xs font-bold uppercase tracking-wider text-outline font-mono"
+                      >
                         Custom Port Specification (Ranges & Lists)
                       </label>
                       <input
@@ -546,7 +597,10 @@
                   {/if}
 
                   <div class="space-y-1.5">
-                    <label for="settings-port-timeout" class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
+                    <label
+                      for="settings-port-timeout"
+                      class="text-xs font-bold uppercase tracking-wider text-outline font-mono"
+                    >
                       Connection Timeout per Port ({portTimeoutMs}ms)
                     </label>
                     <input
@@ -569,7 +623,7 @@
             </div>
           </div>
 
-        <!-- 03/WATCHDOG TAB -->
+          <!-- 03/WATCHDOG TAB -->
         {:else if currentTab === "watchdog"}
           <div class="space-y-6 animate-fade-in">
             <div>
@@ -577,12 +631,15 @@
                 Automated Background Watchdog Daemon
               </h3>
               <p class="text-xs text-outline mt-0.5 font-mono">
-                Schedules periodic security health checks and triggers desktop alerts if scores decline.
+                Schedules periodic security health checks and triggers desktop alerts if scores
+                decline.
               </p>
             </div>
 
             <!-- Add Monitor Target Form -->
-            <div class="p-4 bg-surface-container rounded border border-surface-container-high space-y-3">
+            <div
+              class="p-4 bg-surface-container rounded border border-surface-container-high space-y-3"
+            >
               <span class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
                 Schedule New Monitored Host
               </span>
@@ -616,22 +673,36 @@
             <!-- Monitored Targets List -->
             <div class="space-y-2">
               {#if monitors.length === 0}
-                <div class="py-12 text-center bg-surface-container rounded border border-surface-container-high font-mono text-xs text-outline space-y-2">
+                <div
+                  class="py-12 text-center bg-surface-container rounded border border-surface-container-high font-mono text-xs text-outline space-y-2"
+                >
                   <Activity class="w-8 h-8 text-outline mx-auto opacity-50" />
                   <p>No active watchdog domains scheduled.</p>
                 </div>
               {:else}
                 {#each monitors as m}
-                  <div class="p-3.5 bg-surface-container rounded border border-surface-container-high flex items-center justify-between gap-4 font-mono">
+                  <div
+                    class="p-3.5 bg-surface-container rounded border border-surface-container-high flex items-center justify-between gap-4 font-mono"
+                  >
                     <div class="min-w-0 space-y-1">
                       <div class="flex items-center gap-2">
-                        <span class="text-xs font-bold text-on-surface truncate">{m.target_url}</span>
-                        <span class="px-2 py-0.5 text-[10px] rounded {getScoreBadge(m.last_score)} font-bold">
-                          {m.last_score !== null && m.last_score !== undefined ? `${m.last_score}/100` : "PENDING"}
+                        <span class="text-xs font-bold text-on-surface truncate">
+                          {m.target_url}
+                        </span>
+                        <span
+                          class="px-2 py-0.5 text-[10px] rounded {getScoreBadge(
+                            m.last_score
+                          )} font-bold"
+                        >
+                          {m.last_score !== null && m.last_score !== undefined
+                            ? `${m.last_score}/100`
+                            : "PENDING"}
                         </span>
                       </div>
                       <div class="text-[11px] text-outline">
-                        Interval: {m.interval_hours}h • Next check: {formatWatchdogDate(m.next_scan_at)}
+                        Interval: {m.interval_hours}h • Next check: {formatWatchdogDate(
+                          m.next_scan_at
+                        )}
                       </div>
                     </div>
 
@@ -676,7 +747,7 @@
             </div>
           </div>
 
-        <!-- 04/WORDLISTS TAB -->
+          <!-- 04/WORDLISTS TAB -->
         {:else if currentTab === "wordlists"}
           <div class="space-y-6 animate-fade-in w-full">
             <div>
@@ -684,7 +755,8 @@
                 Wordlist & Path Discovery Engine
               </h3>
               <p class="text-xs text-outline mt-0.5 font-mono">
-                Select target path catalogs, sensitive file signatures, or create dynamic dictionary patterns.
+                Select target path catalogs, sensitive file signatures, or create dynamic dictionary
+                patterns.
               </p>
             </div>
 
@@ -697,7 +769,7 @@
             />
           </div>
 
-        <!-- 06/SHORTCUTS TAB -->
+          <!-- 06/SHORTCUTS TAB -->
         {:else if currentTab === "shortcuts"}
           <div class="space-y-6 animate-fade-in">
             <div>
@@ -711,9 +783,13 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {#each shortcutsList as shortcut}
-                <div class="p-3 bg-surface-container rounded border border-surface-container-high flex items-center justify-between gap-3 font-mono">
+                <div
+                  class="p-3 bg-surface-container rounded border border-surface-container-high flex items-center justify-between gap-3 font-mono"
+                >
                   <span class="text-xs text-on-surface">{shortcut.description}</span>
-                  <kbd class="px-2 py-1 bg-surface-container-lowest text-primary rounded border border-surface-container-high text-xs font-bold shrink-0">
+                  <kbd
+                    class="px-2 py-1 bg-surface-container-lowest text-primary rounded border border-surface-container-high text-xs font-bold shrink-0"
+                  >
                     {shortcut.key}
                   </kbd>
                 </div>
@@ -721,7 +797,7 @@
             </div>
           </div>
 
-        <!-- 07/STORAGE TAB -->
+          <!-- 07/STORAGE TAB -->
         {:else if currentTab === "data"}
           <div class="space-y-6 animate-fade-in">
             <div>
@@ -735,8 +811,12 @@
 
             <!-- Database Metrics Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div class="p-4 bg-surface-container rounded border border-surface-container-high space-y-1 font-mono">
-                <span class="text-xs font-bold text-outline uppercase tracking-wider">Persisted Scans</span>
+              <div
+                class="p-4 bg-surface-container rounded border border-surface-container-high space-y-1 font-mono"
+              >
+                <span class="text-xs font-bold text-outline uppercase tracking-wider">
+                  Persisted Scans
+                </span>
                 <div class="text-xl font-bold text-on-surface flex items-center justify-between">
                   <span>{historyCount} Snapshots</span>
                   {#if onOpenHistory}
@@ -751,8 +831,12 @@
                 </div>
               </div>
 
-              <div class="p-4 bg-surface-container rounded border border-surface-container-high space-y-1 font-mono">
-                <span class="text-xs font-bold text-outline uppercase tracking-wider">Watchdog Domains</span>
+              <div
+                class="p-4 bg-surface-container rounded border border-surface-container-high space-y-1 font-mono"
+              >
+                <span class="text-xs font-bold text-outline uppercase tracking-wider">
+                  Watchdog Domains
+                </span>
                 <div class="text-xl font-bold text-on-surface">
                   {monitors.length} Configured
                 </div>
@@ -761,11 +845,14 @@
 
             <!-- Clear History Action -->
             {#if onClearHistory && historyCount > 0}
-              <div class="p-4 bg-error/10 border border-error/30 rounded flex items-center justify-between gap-4 font-mono">
+              <div
+                class="p-4 bg-error/10 border border-error/30 rounded flex items-center justify-between gap-4 font-mono"
+              >
                 <div>
                   <div class="text-xs font-bold text-error uppercase">Clear Local Scan Archive</div>
                   <p class="text-[11px] text-outline mt-0.5">
-                    Permanently delete all historical audit reports stored in the local SQLite database.
+                    Permanently delete all historical audit reports stored in the local SQLite
+                    database.
                   </p>
                 </div>
                 <button
@@ -779,23 +866,32 @@
             {/if}
 
             <!-- About Card -->
-            <div class="p-5 bg-surface-container rounded border border-surface-container-high space-y-3 font-mono">
+            <div
+              class="p-5 bg-surface-container rounded border border-surface-container-high space-y-3 font-mono"
+            >
               <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary">
+                <div
+                  class="w-8 h-8 rounded bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary"
+                >
                   <ShieldCheck class="w-4 h-4" />
                 </div>
                 <div>
-                  <div class="text-xs font-bold text-on-surface uppercase">VulnRadar Desktop v{currentVersion}</div>
-                  <div class="text-[11px] text-outline uppercase">Tauri v2 • Svelte 5 • Rust 2021 Engine</div>
+                  <div class="text-xs font-bold text-on-surface uppercase">
+                    VulnRadar Desktop v{currentVersion}
+                  </div>
+                  <div class="text-[11px] text-outline uppercase">
+                    Tauri v2 • Svelte 5 • Rust 2021 Engine
+                  </div>
                 </div>
               </div>
               <p class="text-xs text-outline leading-relaxed">
-                Lightweight passive reconnaissance, HTTP security posture verification, TLS cipher audit, DNS SPF/DMARC alignment, and asynchronous TCP port scanner.
+                Lightweight passive reconnaissance, HTTP security posture verification, TLS cipher
+                audit, DNS SPF/DMARC alignment, and asynchronous TCP port scanner.
               </p>
             </div>
           </div>
 
-        <!-- 08/UPDATES TAB -->
+          <!-- 08/UPDATES TAB -->
         {:else if currentTab === "updates"}
           <div class="space-y-6 animate-fade-in">
             <div>
@@ -803,15 +899,22 @@
                 Software Updates & Channel
               </h3>
               <p class="text-xs text-outline mt-0.5 font-mono">
-                Manage application auto-updates, verify cryptographic signatures, and check for new releases.
+                Manage application auto-updates, verify cryptographic signatures, and check for new
+                releases.
               </p>
             </div>
 
             <!-- Update Status Card -->
-            <div class="p-5 bg-surface-container rounded border border-surface-container-high space-y-4 font-mono">
-              <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div
+              class="p-5 bg-surface-container rounded border border-surface-container-high space-y-4 font-mono"
+            >
+              <div
+                class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+              >
                 <div class="flex items-center gap-3">
-                  <div class="w-10 h-10 rounded bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+                  <div
+                    class="w-10 h-10 rounded bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0"
+                  >
                     <Sparkles class="w-5 h-5" />
                   </div>
                   <div>
@@ -837,7 +940,9 @@
               </div>
 
               {#if hasUpdateAvailable}
-                <div class="p-3 bg-primary/10 border border-primary/30 rounded flex items-center justify-between">
+                <div
+                  class="p-3 bg-primary/10 border border-primary/30 rounded flex items-center justify-between"
+                >
                   <span class="text-xs font-mono font-bold text-primary">
                     Update v{updateVersion} is ready to download!
                   </span>
@@ -855,18 +960,24 @@
             </div>
 
             <!-- Cryptographic Verification Notice -->
-            <div class="p-4 bg-surface-container rounded border border-surface-container-high space-y-2 font-mono">
+            <div
+              class="p-4 bg-surface-container rounded border border-surface-container-high space-y-2 font-mono"
+            >
               <div class="flex items-center gap-2 text-xs font-bold text-on-surface uppercase">
                 <ShieldCheck class="w-4 h-4 text-emerald-400" />
                 <span>Cryptographic Signature Verification</span>
               </div>
               <p class="text-[11px] text-outline leading-relaxed">
-                All updates are digitally signed with an Ed25519 Minisign private key during automated GitHub Actions releases. VulnRadar verifies the binary integrity and author signature before applying updates.
+                All updates are digitally signed with an Ed25519 Minisign private key during
+                automated GitHub Actions releases. VulnRadar verifies the binary integrity and
+                author signature before applying updates.
               </p>
             </div>
 
             <!-- Release Channel Link -->
-            <div class="flex items-center justify-between p-3.5 bg-surface-container rounded border border-surface-container-high text-xs font-mono">
+            <div
+              class="flex items-center justify-between p-3.5 bg-surface-container rounded border border-surface-container-high text-xs font-mono"
+            >
               <span class="text-outline uppercase">Official Release Repository</span>
               <a
                 href="https://github.com/manuja-me/vuln-radar/releases"
@@ -884,7 +995,9 @@
 
       <!-- Footer for parameter save/apply -->
       {#if currentTab === "params" || currentTab === "ports" || currentTab === "wordlists"}
-        <div class="px-6 py-3.5 border-t border-surface-container-high flex items-center justify-between bg-surface-container text-xs font-mono shrink-0">
+        <div
+          class="px-6 py-3.5 border-t border-surface-container-high flex items-center justify-between bg-surface-container text-xs font-mono shrink-0"
+        >
           <span class="text-outline uppercase text-[11px]">
             Changes apply immediately to subsequent security audits.
           </span>

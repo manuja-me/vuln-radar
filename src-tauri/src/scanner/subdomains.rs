@@ -10,7 +10,10 @@ struct CrtShEntry {
 
 pub async fn discover_subdomains(client: &Client, domain: &str) -> Vec<String> {
     let clean_domain = domain.trim_start_matches("www.").to_lowercase();
-    if clean_domain.is_empty() || clean_domain == "localhost" || clean_domain.parse::<std::net::IpAddr>().is_ok() {
+    if clean_domain.is_empty()
+        || clean_domain == "localhost"
+        || clean_domain.parse::<std::net::IpAddr>().is_ok()
+    {
         return Vec::new();
     }
 
@@ -19,15 +22,24 @@ pub async fn discover_subdomains(client: &Client, domain: &str) -> Vec<String> {
 
     // 1. Query HackerTarget Hostsearch API (Fast & highly reliable)
     let ht_fut = async {
-        let url = format!("https://api.hackertarget.com/hostsearch/?q={}", clean_domain);
-        if let Ok(resp) = client.get(&url).timeout(Duration::from_secs(5)).send().await {
+        let url = format!(
+            "https://api.hackertarget.com/hostsearch/?q={}",
+            clean_domain
+        );
+        if let Ok(resp) = client
+            .get(&url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+        {
             if resp.status().is_success() {
                 if let Ok(text) = resp.text().await {
                     let mut found = Vec::new();
                     for line in text.lines() {
                         if let Some((sub, _)) = line.split_once(',') {
                             let sub_clean = sub.trim().to_lowercase();
-                            let is_sub = sub_clean == clean_domain || sub_clean.ends_with(&dot_domain);
+                            let is_sub =
+                                sub_clean == clean_domain || sub_clean.ends_with(&dot_domain);
                             if is_sub && !sub_clean.is_empty() {
                                 found.push(sub_clean);
                             }
@@ -43,7 +55,12 @@ pub async fn discover_subdomains(client: &Client, domain: &str) -> Vec<String> {
     // 2. Query crt.sh Certificate Transparency with short timeout
     let crt_fut = async {
         let url = format!("https://crt.sh/?q=%.{}&output=json", clean_domain);
-        if let Ok(resp) = client.get(&url).timeout(Duration::from_secs(4)).send().await {
+        if let Ok(resp) = client
+            .get(&url)
+            .timeout(Duration::from_secs(4))
+            .send()
+            .await
+        {
             if resp.status().is_success() {
                 if let Ok(entries) = resp.json::<Vec<CrtShEntry>>().await {
                     let mut found = Vec::new();
@@ -68,10 +85,44 @@ pub async fn discover_subdomains(client: &Client, domain: &str) -> Vec<String> {
     // 3. Fast Bounded Concurrent DNS Active Wordlist Probing
     let dns_probe_fut = async {
         const WORDLIST: &[&str] = &[
-            "www", "api", "app", "dev", "staging", "mail", "admin", "portal", "auth", "blog",
-            "cdn", "status", "test", "beta", "vpn", "shop", "docs", "git", "dashboard", "m",
-            "login", "secure", "static", "support", "cloud", "ws", "backend", "demo", "stage",
-            "preview", "v1", "v2", "grafana", "assets", "media", "internal", "hub", "campusnest",
+            "www",
+            "api",
+            "app",
+            "dev",
+            "staging",
+            "mail",
+            "admin",
+            "portal",
+            "auth",
+            "blog",
+            "cdn",
+            "status",
+            "test",
+            "beta",
+            "vpn",
+            "shop",
+            "docs",
+            "git",
+            "dashboard",
+            "m",
+            "login",
+            "secure",
+            "static",
+            "support",
+            "cloud",
+            "ws",
+            "backend",
+            "demo",
+            "stage",
+            "preview",
+            "v1",
+            "v2",
+            "grafana",
+            "assets",
+            "media",
+            "internal",
+            "hub",
+            "campusnest",
         ];
 
         let mut set = tokio::task::JoinSet::new();
