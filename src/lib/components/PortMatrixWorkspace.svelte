@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { PortScanReport, ScanOptions } from "$lib/types";
+  import FormField from "./ui/FormField.svelte";
   import {
     Terminal,
     Copy,
@@ -179,19 +180,24 @@
   >
     <div class="flex flex-wrap items-center gap-2">
       <!-- Target Host Input -->
-      <div
+      <FormField
+        label="Target hostname or IP"
+        visuallyHidden
         class="h-9 flex items-center bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[200px] focus-ring-within"
       >
-        <input
-          type="text"
-          bind:value={hostInput}
-          placeholder="Target Hostname or IP"
-          onkeydown={(e) => {
-            if (e.key === "Enter") runPortScan();
-          }}
-          class="bg-transparent font-mono text-xs text-on-surface w-full"
-        />
-      </div>
+        {#snippet children(id)}
+          <input
+            {id}
+            type="text"
+            bind:value={hostInput}
+            placeholder="Target Hostname or IP"
+            onkeydown={(e) => {
+              if (e.key === "Enter") runPortScan();
+            }}
+            class="bg-transparent font-mono text-xs text-on-surface w-full"
+          />
+        {/snippet}
+      </FormField>
 
       {#if activeReport?.ip_address}
         <span
@@ -223,22 +229,26 @@
       </div>
 
       <!-- Timeout Selector -->
-      <div
+      <FormField
+        label="Timeout:"
         class="h-9 flex items-center gap-1.5 px-2.5 bg-surface-container-lowest rounded border border-surface-container-high font-mono text-xs text-on-surface-variant focus-ring-within"
+        labelClass="text-outline"
       >
-        <span class="text-outline">Timeout:</span>
-        <select
-          bind:value={timeoutMs}
-          onchange={() =>
-            notifyOptionsChange(selectedProfile, customPortSpec, Number(timeoutMs) || 600)}
-          class="bg-transparent font-mono text-xs text-on-surface cursor-pointer"
-        >
-          <option value={300}>300ms</option>
-          <option value={600}>600ms</option>
-          <option value={1000}>1000ms</option>
-          <option value={2000}>2000ms</option>
-        </select>
-      </div>
+        {#snippet children(id)}
+          <select
+            {id}
+            bind:value={timeoutMs}
+            onchange={() =>
+              notifyOptionsChange(selectedProfile, customPortSpec, Number(timeoutMs) || 600)}
+            class="bg-transparent font-mono text-xs text-on-surface cursor-pointer"
+          >
+            <option value={300}>300ms</option>
+            <option value={600}>600ms</option>
+            <option value={1000}>1000ms</option>
+            <option value={2000}>2000ms</option>
+          </select>
+        {/snippet}
+      </FormField>
 
       <!-- Scan Action Button -->
       <button
@@ -259,20 +269,22 @@
 
     <!-- Custom Port Spec Field (Only shown when custom profile is active) -->
     {#if selectedProfile === "custom"}
-      <div
+      <FormField
+        label="Ports:"
         class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high focus-ring-within"
+        labelClass="font-mono text-xs text-outline uppercase font-semibold whitespace-nowrap"
       >
-        <span class="font-mono text-xs text-outline uppercase font-semibold whitespace-nowrap">
-          Ports:
-        </span>
-        <input
-          class="bg-transparent font-mono text-xs text-on-surface w-full"
-          type="text"
-          placeholder="e.g. 80, 443, 8080-8090, 3000, 5432"
-          bind:value={customPortSpec}
-          oninput={() => notifyOptionsChange(selectedProfile, customPortSpec, timeoutMs)}
-        />
-      </div>
+        {#snippet children(id)}
+          <input
+            {id}
+            class="bg-transparent font-mono text-xs text-on-surface w-full"
+            type="text"
+            placeholder="e.g. 80, 443, 8080-8090, 3000, 5432"
+            bind:value={customPortSpec}
+            oninput={() => notifyOptionsChange(selectedProfile, customPortSpec, timeoutMs)}
+          />
+        {/snippet}
+      </FormField>
     {/if}
 
     <!-- Error Banner -->

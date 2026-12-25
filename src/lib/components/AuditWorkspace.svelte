@@ -9,6 +9,8 @@
   } from "$lib/types";
   import AccessibleCheckbox from "./AccessibleCheckbox.svelte";
   import FindingCard from "./FindingCard.svelte";
+  import FormField from "./ui/FormField.svelte";
+  import IconButton from "./ui/IconButton.svelte";
   import {
     AlertOctagon,
     Check,
@@ -162,22 +164,29 @@
         >
           HTTPS
         </span>
-        <div class="flex items-center flex-1 min-w-0 font-mono text-xs text-on-surface">
-          <input
-            id="target-url-input"
-            class="bg-transparent border-0 w-full text-on-surface focus:text-secondary selection:bg-surface-container-highest"
-            spellcheck="false"
-            type="text"
-            placeholder="Enter target URL or IP..."
-            bind:value={targetUrl}
-            oninput={() => {
-              if (scanError) onDismissError?.();
-            }}
-            onkeydown={(e) => {
-              if (e.key === "Enter") onScan();
-            }}
-          />
-        </div>
+        <FormField
+          label="Target URL or IP address"
+          id="target-url-input"
+          visuallyHidden
+          class="flex items-center flex-1 min-w-0 font-mono text-xs text-on-surface"
+        >
+          {#snippet children(id)}
+            <input
+              {id}
+              class="bg-transparent border-0 w-full text-on-surface focus:text-secondary selection:bg-surface-container-highest"
+              spellcheck="false"
+              type="text"
+              placeholder="Enter target URL or IP..."
+              bind:value={targetUrl}
+              oninput={() => {
+                if (scanError) onDismissError?.();
+              }}
+              onkeydown={(e) => {
+                if (e.key === "Enter") onScan();
+              }}
+            />
+          {/snippet}
+        </FormField>
         <div class="flex items-center gap-1.5 pl-2 text-outline">
           <span class="w-1.5 h-1.5 rounded-full {report ? 'bg-tertiary' : 'bg-outline'}"></span>
           <span class="font-mono text-xs text-on-surface-variant font-medium">
@@ -217,46 +226,46 @@
           class="h-10 flex items-center bg-surface-container-lowest rounded border border-surface-container-high px-1 gap-1"
         >
           {#if onOpenExecutiveReport}
-            <button
-              type="button"
+            <IconButton
+              label="Open executive audit report (PDF)"
+              title="Executive Audit Report (PDF)"
               onclick={onOpenExecutiveReport}
               class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded transition-colors cursor-pointer"
-              title="Executive Audit Report (PDF)"
             >
               <FileDown class="w-3.5 h-3.5" />
-            </button>
+            </IconButton>
           {/if}
           {#if onOpenExport}
-            <button
-              type="button"
+            <IconButton
+              label="Export raw JSON findings"
+              title="Raw JSON Findings Export"
               onclick={onOpenExport}
               class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded transition-colors cursor-pointer"
-              title="Raw JSON Findings Export"
             >
               <Database class="w-3.5 h-3.5" />
-            </button>
+            </IconButton>
           {/if}
-          <button
-            type="button"
+          <IconButton
+            label={copiedCurl ? "Copied target cURL command" : "Copy target cURL probe"}
+            title="Copy Target cURL probe"
             onclick={copyCurlCommand}
             class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-secondary hover:bg-surface-container rounded transition-colors cursor-pointer"
-            title="Copy Target cURL probe"
           >
             {#if copiedCurl}
               <Check class="w-3.5 h-3.5 text-tertiary" />
             {:else}
               <Terminal class="w-3.5 h-3.5" />
             {/if}
-          </button>
+          </IconButton>
           {#if onResetBuffer}
-            <button
-              type="button"
+            <IconButton
+              label="Reset audit buffer"
+              title="Reset Audit Buffer"
               onclick={onResetBuffer}
               class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-error hover:bg-surface-container rounded transition-colors cursor-pointer"
-              title="Reset Audit Buffer"
             >
               <X class="w-3.5 h-3.5" />
-            </button>
+            </IconButton>
           {/if}
         </div>
       </div>
@@ -294,31 +303,42 @@
         <div class="flex items-center gap-2">
           <AccessibleCheckbox bind:checked={scanOptions.enable_port_scan} label="Port Recon" />
           {#if scanOptions.enable_port_scan}
-            <select
-              bind:value={scanOptions.port_scan_profile}
-              class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs ml-1 cursor-pointer"
-            >
-              <option value="top20">Top 20</option>
-              <option value="top100">Top 100</option>
-              <option value="databases">Databases</option>
-              <option value="custom">Custom</option>
-            </select>
+            <FormField label="Port scan profile" visuallyHidden>
+              {#snippet children(id)}
+                <select
+                  {id}
+                  bind:value={scanOptions.port_scan_profile}
+                  class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs ml-1 cursor-pointer"
+                >
+                  <option value="top20">Top 20</option>
+                  <option value="top100">Top 100</option>
+                  <option value="databases">Databases</option>
+                  <option value="custom">Custom</option>
+                </select>
+              {/snippet}
+            </FormField>
           {/if}
         </div>
 
         <!-- Timeout -->
-        <div class="flex items-center gap-1.5 text-on-surface-variant">
-          <span class="text-outline">Timeout:</span>
-          <select
-            bind:value={scanOptions.timeout_seconds}
-            class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs cursor-pointer"
-          >
-            <option value={5}>5s</option>
-            <option value={10}>10s</option>
-            <option value={15}>15s</option>
-            <option value={30}>30s</option>
-          </select>
-        </div>
+        <FormField
+          label="Timeout:"
+          class="flex items-center gap-1.5 text-on-surface-variant"
+          labelClass="text-outline"
+        >
+          {#snippet children(id)}
+            <select
+              {id}
+              bind:value={scanOptions.timeout_seconds}
+              class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs cursor-pointer"
+            >
+              <option value={5}>5s</option>
+              <option value={10}>10s</option>
+              <option value={15}>15s</option>
+              <option value={30}>30s</option>
+            </select>
+          {/snippet}
+        </FormField>
       </div>
 
       <!-- Open Settings -->
@@ -672,14 +692,18 @@
       <div
         class="h-9.5 flex items-center gap-2.5 bg-surface-container-lowest px-3.5 rounded min-w-[240px] flex-1 border border-surface-container-high focus-within:border-outline focus-ring-within transition-colors"
       >
-        <Search class="w-3.5 h-3.5 text-outline flex-shrink-0" />
-        <input
-          id="finding-search"
-          bind:value={searchQuery}
-          placeholder="Filter by CVE, header, endpoint, vector..."
-          type="text"
-          class="bg-transparent border-0 font-mono text-xs text-on-surface w-full placeholder:text-outline"
-        />
+        <Search class="w-3.5 h-3.5 text-outline flex-shrink-0" aria-hidden="true" />
+        <FormField label="Filter security findings" id="finding-search" visuallyHidden>
+          {#snippet children(id)}
+            <input
+              {id}
+              bind:value={searchQuery}
+              placeholder="Filter by CVE, header, endpoint, vector..."
+              type="text"
+              class="bg-transparent border-0 font-mono text-xs text-on-surface w-full placeholder:text-outline"
+            />
+          {/snippet}
+        </FormField>
         <span class="font-mono text-[10px] text-outline bg-surface-container px-1.5 py-0.5 rounded">
           /
         </span>
@@ -746,33 +770,41 @@
 
       <!-- OWASP Classification & Sort Dropdowns -->
       <div class="flex items-center gap-2.5">
-        <div
+        <FormField
+          label="Category:"
           class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high focus-ring-within"
+          labelClass="text-outline"
         >
-          <span class="text-outline">Category:</span>
-          <select
-            bind:value={selectedCategory}
-            class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
-          >
-            <option value="all">All</option>
-            {#each CATEGORY_OPTIONS as category}
-              <option value={category.value}>{category.label}</option>
-            {/each}
-          </select>
-        </div>
-        <div
+          {#snippet children(id)}
+            <select
+              {id}
+              bind:value={selectedCategory}
+              class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
+            >
+              <option value="all">All</option>
+              {#each CATEGORY_OPTIONS as category}
+                <option value={category.value}>{category.label}</option>
+              {/each}
+            </select>
+          {/snippet}
+        </FormField>
+        <FormField
+          label="Sort:"
           class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high focus-ring-within"
+          labelClass="text-outline"
         >
-          <span class="text-outline">Sort:</span>
-          <select
-            bind:value={sortFindingsBy}
-            class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
-          >
-            <option value="severity">Severity</option>
-            <option value="title">Title</option>
-            <option value="category">Category</option>
-          </select>
-        </div>
+          {#snippet children(id)}
+            <select
+              {id}
+              bind:value={sortFindingsBy}
+              class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
+            >
+              <option value="severity">Severity</option>
+              <option value="title">Title</option>
+              <option value="category">Category</option>
+            </select>
+          {/snippet}
+        </FormField>
       </div>
     </div>
 
