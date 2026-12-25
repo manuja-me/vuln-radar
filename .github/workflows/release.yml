@@ -11,19 +11,20 @@ permissions:
 
 jobs:
   release:
-    permissions:
-      contents: write
+    name: Build Desktop (${{ matrix.platform }})
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         include:
           - platform: "windows-latest"
             args: ""
+            bundle_dir: "src-tauri/target/release/bundle"
           - platform: "macos-latest"
             args: "--target universal-apple-darwin"
+            bundle_dir: "src-tauri/target/universal-apple-darwin/release/bundle"
           - platform: "ubuntu-22.04"
             args: ""
+            bundle_dir: "src-tauri/target/release/bundle"
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -51,35 +52,77 @@ jobs:
         run: npm ci
 
       - name: Build Tauri Desktop Package
-        uses: tauri-apps/tauri-action@v0
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${{ matrix.args }}" ]; then
+            npx tauri build ${{ matrix.args }}
+          else
+            npx tauri build
+          fi
+
+      - name: Stage platform bundles and updater signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="${{ matrix.bundle_dir }}"
+          if [ ! -d "$BUNDLE_DIR" ]; then
+            echo "Bundle directory not found: $BUNDLE_DIR"
+            exit 1
+          fi
+
+          rm -rf dist-artifacts
+          mkdir -p dist-artifacts
+
+          while IFS= read -r -d '' file; do
+            cp "$file" dist-artifacts/
+          done < <(find "$BUNDLE_DIR" -type f -not -path '*.app/*' \( \
+            -name '*.exe' -o -name '*.exe.sig' \
+            -o -name '*.msi' -o -name '*.msi.sig' \
+            -o -name '*.dmg' \
+            -o -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \
+            -o -name '*.deb' \
+            -o -name '*.rpm' \
+            -o -name '*.AppImage' -o -name '*.AppImage.sig' \
+            -o -name '*.AppImage.tar.gz' -o -name '*.AppImage.tar.gz.sig' \
+          \) -print0)
+
+          if [ -z "$(ls -A dist-artifacts)" ]; then
+            echo "No distributable bundle files found in $BUNDLE_DIR"
+            exit 1
+          fi
+
+          ls -la dist-artifacts
+
+      - name: Upload platform build artifacts
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "VulnRadar ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download VulnRadar for your operating system."
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+          name: bundle-${{ matrix.platform }}
+          path: dist-artifacts/*
+          if-no-files-found: error
 
   build-arch-package:
     name: Build Arch Linux (.pkg.tar.zst)
     needs: release
-    if: always() && !cancelled()
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
-    permissions:
-      contents: write
     steps:
       - name: Install Arch build dependencies
         run: |
-          pacman -Syu --noconfirm base-devel git pacman-contrib github-cli binutils curl
+          pacman -Syu --noconfirm base-devel git pacman-contrib binutils jq
 
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download Ubuntu bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bundle-ubuntu-22.04
+          path: ubuntu-bundle
 
       - name: Configure Git Safe Directory
         run: |
@@ -90,49 +133,186 @@ jobs:
           useradd -m builduser
           chown -R builduser:builduser .
 
-      - name: Build .pkg.tar.zst package
+      - name: Verify Ubuntu .deb and build .pkg.tar.zst package
         shell: bash
         env:
+          REF_TYPE: ${{ github.ref_type }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid release tag format: $TAG_NAME"
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid release tag format: $TAG_NAME"
+              exit 1
+            fi
+            VERSION="${TAG_NAME#v}"
+          else
+            VERSION="$(jq -r '.version' src-tauri/tauri.conf.json)"
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid version format in tauri.conf.json: $VERSION"
+              exit 1
+            fi
+          fi
+
+          DEB_PATH="$(find ubuntu-bundle -maxdepth 1 -type f -name '*.deb' | head -n 1)"
+          if [ -z "$DEB_PATH" ] || [ ! -f "$DEB_PATH" ]; then
+            echo "No Ubuntu .deb artifact found in ubuntu-bundle!"
             exit 1
           fi
-          export VERSION="${TAG_NAME#v}"
-          su -w VERSION -s /bin/bash builduser <<'EOF'
+
+          EXPECTED_SHA256="$(sha256sum "$DEB_PATH" | awk '{print $1}')"
+          if ! [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid SHA-256 computed for $DEB_PATH: $EXPECTED_SHA256"
+            exit 1
+          fi
+
+          LOCAL_DEB="packaging/aur/vuln-radar-bin/vuln-radar-bin-${VERSION}.deb"
+          cp "$DEB_PATH" "$LOCAL_DEB"
+          chown builduser:builduser "$LOCAL_DEB"
+
+          (
+            cd packaging/aur/vuln-radar-bin
+            echo "${EXPECTED_SHA256}  vuln-radar-bin-${VERSION}.deb" | sha256sum -c -
+          )
+
+          export VERSION EXPECTED_SHA256
+          su -w VERSION,EXPECTED_SHA256 -s /bin/bash builduser <<'EOF'
           set -euo pipefail
           git config --global --add safe.directory '*'
           cd packaging/aur/vuln-radar-bin
           sed -i "s/^pkgver=.*/pkgver=${VERSION}/" PKGBUILD
-          updpkgsums || true
+          updpkgsums
+          grep -qx "sha256sums_x86_64=('${EXPECTED_SHA256}')" PKGBUILD
+          if grep -q "'SKIP'" PKGBUILD; then
+            echo 'PKGBUILD still contains SKIP checksum!'
+            exit 1
+          fi
           makepkg -f --nodeps
           EOF
 
-      - name: Upload .pkg.tar.zst to GitHub Release
+      - name: Stage Arch package artifact
+        run: |
+          set -euo pipefail
+          PKG_PATH="$(find packaging/aur/vuln-radar-bin -maxdepth 1 -type f -name '*.pkg.tar.zst' ! -name '*-debug-*' | head -n 1)"
+          if [ -z "$PKG_PATH" ] || [ ! -f "$PKG_PATH" ]; then
+            echo "No valid .pkg.tar.zst file found!"
+            exit 1
+          fi
+          mkdir -p arch-artifacts
+          cp "$PKG_PATH" arch-artifacts/
+          ls -la arch-artifacts
+
+      - name: Upload Arch package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: arch-artifacts/*.pkg.tar.zst
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release & Attestations
+    needs:
+      - release
+      - build-arch-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Resolve release tag and version
+        id: release-meta
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid release tag format: $TAG_NAME"
+              exit 1
+            fi
+            VERSION="${TAG_NAME#v}"
+          else
+            VERSION="$(jq -r '.version' src-tauri/tauri.conf.json)"
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid version format in tauri.conf.json: $VERSION"
+              exit 1
+            fi
+            TAG_NAME="v${VERSION}"
+          fi
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          ls -la release-artifacts
+
+      - name: Assemble Tauri updater latest.json
+        env:
+          RELEASE_VERSION: ${{ steps.release-meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.release-meta.outputs.tag }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/generate_latest_json.py \
+            --artifacts-dir release-artifacts \
+            --version "$RELEASE_VERSION" \
+            --tag "$RELEASE_TAG" \
+            --repo "$REPO_NAME" \
+            --notes "See the assets below to download VulnRadar for your operating system." \
+            --output release-artifacts/latest.json
+          cat release-artifacts/latest.json
+
+      - name: Generate and verify SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          LC_ALL=C find . -maxdepth 1 -type f ! -name 'SHA256SUMS' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-artifacts/*.exe
+            release-artifacts/*.msi
+            release-artifacts/*.dmg
+            release-artifacts/*.app.tar.gz
+            release-artifacts/*.deb
+            release-artifacts/*.rpm
+            release-artifacts/*.AppImage
+            release-artifacts/*.pkg.tar.zst
+            release-artifacts/SHA256SUMS
+
+      - name: Publish GitHub Release atomically
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ steps.release-meta.outputs.tag }}
         run: |
+          set -euo pipefail
           if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Invalid release tag format: $TAG_NAME"
             exit 1
           fi
-          git config --global --add safe.directory '*'
-          PKG_PATH=$(find packaging/aur/vuln-radar-bin -name "*.pkg.tar.zst" ! -name "*-debug-*" | head -n 1)
-          if [ -n "$PKG_PATH" ]; then
-            echo "Uploading Arch package: $PKG_PATH"
-            gh release upload "$TAG_NAME" "$PKG_PATH" --clobber
-          else
-            echo "No valid .pkg.tar.zst file found!"
-            exit 1
-          fi
+          gh release create "$TAG_NAME" release-artifacts/* \
+            --draft \
+            --title "VulnRadar ${TAG_NAME}" \
+            --notes "See the assets below to download VulnRadar for your operating system."
+          gh release edit "$TAG_NAME" --draft=false --latest
 
   winget-release:
     name: Publish to WinGet
-    needs: release
-    if: always() && !cancelled()
+    needs: publish-release
     runs-on: windows-latest
     permissions:
       contents: read
@@ -152,11 +332,8 @@ jobs:
 
       - name: Submit package to Windows Package Manager
         if: steps.check-token.outputs.has_token == 'true'
-        continue-on-error: true
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: manuja-me.VulnRadar
           installers-regex: 'VulnRadar_.*_x64-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
-
-
