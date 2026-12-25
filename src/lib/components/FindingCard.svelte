@@ -73,7 +73,7 @@
   <!-- Card Header Row -->
   <button
     type="button"
-    class="w-full text-left px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none focus:outline-none hover:bg-surface-container/60 transition-colors"
+    class="w-full text-left px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none focus-ring-inset hover:bg-surface-container/60 transition-colors"
     onclick={toggle}
   >
     <div class="flex items-center gap-2.5 min-w-0 flex-1">

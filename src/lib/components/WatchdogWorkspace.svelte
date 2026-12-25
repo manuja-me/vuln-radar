@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { MonitorTarget } from "$lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import FormField from "./ui/FormField.svelte";
+  import IconButton from "./ui/IconButton.svelte";
   import { Activity, Plus, X } from "lucide-svelte";
 
   let {
@@ -91,24 +93,32 @@
         New Watchdog Target
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div class="sm:col-span-2">
-          <input
-            type="text"
-            bind:value={newUrl}
-            placeholder="https://example.com"
-            class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface outline-none focus:border-outline"
-          />
-        </div>
+        <FormField label="Monitor target URL" visuallyHidden class="sm:col-span-2">
+          {#snippet children(id)}
+            <input
+              {id}
+              type="text"
+              bind:value={newUrl}
+              placeholder="https://example.com"
+              class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
+            />
+          {/snippet}
+        </FormField>
         <div class="flex items-center gap-2">
-          <select
-            bind:value={selectedInterval}
-            class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface outline-none cursor-pointer flex-1"
-          >
-            <option value={1}>Every 1 Hour</option>
-            <option value={6}>Every 6 Hours</option>
-            <option value={12}>Every 12 Hours</option>
-            <option value={24}>Every 24 Hours</option>
-          </select>
+          <FormField label="Monitoring interval" visuallyHidden>
+            {#snippet children(id)}
+              <select
+                {id}
+                bind:value={selectedInterval}
+                class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface cursor-pointer flex-1"
+              >
+                <option value={1}>Every 1 Hour</option>
+                <option value={6}>Every 6 Hours</option>
+                <option value={12}>Every 12 Hours</option>
+                <option value={24}>Every 24 Hours</option>
+              </select>
+            {/snippet}
+          </FormField>
           <button
             type="button"
             disabled={isAdding || !newUrl.trim()}
@@ -183,15 +193,14 @@
               </button>
             {/if}
             {#if onDeleteMonitor}
-              <button
-                type="button"
+              <IconButton
+                label={`Delete monitor for ${m.target_url}`}
+                title="Delete monitor"
                 onclick={() => (pendingDeleteMonitor = m)}
                 class="p-1 text-outline hover:text-error rounded cursor-pointer"
-                title="Delete monitor"
-                aria-label={`Remove ${m.target_url} from Watchdog`}
               >
                 <X class="w-4 h-4" />
-              </button>
+              </IconButton>
             {/if}
           </div>
         </div>

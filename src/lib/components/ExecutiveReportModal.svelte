@@ -3,6 +3,7 @@
   import { X, Printer, Shield, Globe, Info, Mail, Server } from "lucide-svelte";
   import ScoreGauge from "./ScoreGauge.svelte";
   import SeverityBadge from "./SeverityBadge.svelte";
+  import IconButton from "./ui/IconButton.svelte";
 
   let {
     isOpen = false,
@@ -77,13 +78,13 @@
             <Printer class="w-3.5 h-3.5" />
             <span>Print / Save PDF</span>
           </button>
-          <button
-            type="button"
+          <IconButton
+            label="Close executive report dialog"
             onclick={onClose}
             class="p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)] hover:bg-[var(--color-surface)] border border-transparent hover:border-[var(--color-hairline)] rounded-none transition-colors cursor-pointer"
           >
             <X class="w-4 h-4" />
-          </button>
+          </IconButton>
         </div>
       </div>
 

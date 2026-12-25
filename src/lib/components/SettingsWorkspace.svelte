@@ -1,6 +1,9 @@
 <script lang="ts">
-  import type { ScanOptions, WordlistConfig } from "$lib/types";
-  import { BUILTIN_WORDLISTS, WORDLIST_PRESETS } from "$lib/wordlists";
+  import { onMount } from "svelte";
+  import type { ScanOptions, WordlistConfig, WordlistRecord } from "$lib/types";
+  import { fetchWordlistsFromBackend, WORDLIST_PRESETS } from "$lib/wordlists";
+  import FormField from "./ui/FormField.svelte";
+  import IconButton from "./ui/IconButton.svelte";
   import {
     Sliders,
     Database,
@@ -61,6 +64,16 @@
   } = $props();
 
   let currentTab = $state<SettingsTab>("params");
+  let builtinWordlists = $state<WordlistRecord[]>([]);
+
+  onMount(async () => {
+    try {
+      const records = await fetchWordlistsFromBackend();
+      builtinWordlists = records.filter((w) => !w.is_custom);
+    } catch {
+      builtinWordlists = [];
+    }
+  });
 
   $effect(() => {
     if (activeTab) {
@@ -422,27 +435,36 @@
               <div class="space-y-2">
                 {#each headerRows as row, i}
                   <div class="flex items-center gap-2.5">
-                    <input
-                      type="text"
-                      bind:value={row.key}
-                      placeholder="Header Name (e.g. Authorization, X-API-Key)"
-                      class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
-                    />
-                    <input
-                      type="text"
-                      bind:value={row.value}
-                      placeholder="Value (e.g. Bearer eyJhbGciOi...)"
-                      class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
-                    />
-                    <button
-                      type="button"
+                    <FormField label={`Custom header ${i + 1} name`} visuallyHidden>
+                      {#snippet children(id)}
+                        <input
+                          {id}
+                          type="text"
+                          bind:value={row.key}
+                          placeholder="Header Name (e.g. Authorization, X-API-Key)"
+                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
+                        />
+                      {/snippet}
+                    </FormField>
+                    <FormField label={`Custom header ${i + 1} value`} visuallyHidden>
+                      {#snippet children(id)}
+                        <input
+                          {id}
+                          type="text"
+                          bind:value={row.value}
+                          placeholder="Value (e.g. Bearer eyJhbGciOi...)"
+                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
+                        />
+                      {/snippet}
+                    </FormField>
+                    <IconButton
+                      label={`Remove header ${i + 1}`}
+                      title="Remove header"
                       onclick={() => removeHeaderRow(i)}
                       class="w-9 h-9 flex items-center justify-center text-outline hover:text-error hover:bg-surface-container-highest rounded transition-colors cursor-pointer"
-                      title="Remove header"
-                      aria-label="Remove header"
                     >
                       <Trash2 class="w-3.5 h-3.5" />
-                    </button>
+                    </IconButton>
                   </div>
                 {/each}
               </div>
@@ -461,7 +483,7 @@
                 type="text"
                 bind:value={userAgentInput}
                 placeholder="Default: VulnRadar/1.x (+https://github.com/manuja-me/vuln-radar)"
-                class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
+                class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
               />
             </div>
 
@@ -480,7 +502,7 @@
                   min="3"
                   max="60"
                   bind:value={timeoutSeconds}
-                  class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
+                  class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
                 />
               </div>
 
@@ -491,7 +513,7 @@
                   <input
                     type="checkbox"
                     bind:checked={includeSubdomains}
-                    class="rounded text-primary focus:ring-0 cursor-pointer"
+                    class="rounded text-primary cursor-pointer"
                   />
                   <span class="text-xs font-mono font-bold uppercase text-on-surface">
                     Audit Related Subdomains
@@ -526,20 +548,22 @@
                 </select>
               </div>
 
-              <div class="flex flex-wrap gap-2">
-                {#each BUILTIN_WORDLISTS as wl (wl.id)}
-                  {@const selected = wordlistConfig.selectedIds.includes(wl.id)}
-                  <button
-                    type="button"
-                    onclick={() => toggleWordlistId(wl.id)}
-                    class="px-2.5 py-1 rounded text-[11px] font-bold border transition-colors cursor-pointer {selected
-                      ? 'bg-primary/15 text-primary border-primary/40'
-                      : 'bg-surface-container-lowest text-outline border-surface-container-high hover:text-on-surface'}"
-                  >
-                    {wl.name} ({wl.paths.length})
-                  </button>
-                {/each}
-              </div>
+              {#if builtinWordlists.length > 0}
+                <div class="flex flex-wrap gap-2">
+                  {#each builtinWordlists as wl (wl.id)}
+                    {@const selected = wordlistConfig.selectedIds.includes(wl.id)}
+                    <button
+                      type="button"
+                      onclick={() => toggleWordlistId(wl.id)}
+                      class="px-2.5 py-1 rounded text-[11px] font-bold border transition-colors cursor-pointer {selected
+                        ? 'bg-primary/15 text-primary border-primary/40'
+                        : 'bg-surface-container-lowest text-outline border-surface-container-high hover:text-on-surface'}"
+                    >
+                      {wl.name} ({wl.item_count})
+                    </button>
+                  {/each}
+                </div>
+              {/if}
             </div>
           </div>
 

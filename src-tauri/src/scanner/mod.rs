@@ -16,7 +16,6 @@ use reqwest::Client;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use url::Url;
 
 static SCAN_ID_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -53,35 +52,25 @@ pub async fn run_scan(
         return Err("Target URL cannot be empty.".to_string());
     }
 
-    let had_explicit_scheme = trimmed.starts_with("http://") || trimmed.starts_with("https://");
+    let lower_trimmed = trimmed.to_ascii_lowercase();
+    let had_explicit_scheme =
+        lower_trimmed.starts_with("http://") || lower_trimmed.starts_with("https://");
 
     let mut candidate_url = trimmed.to_string();
     if !had_explicit_scheme {
-        let lower = trimmed.to_lowercase();
-        let scheme = match is_local_or_private(&lower) || lower.contains(':') {
+        let scheme = match is_local_or_private(&lower_trimmed) || lower_trimmed.contains(':') {
             true => "http",
             false => "https",
         };
         candidate_url = format!("{}://{}", scheme, trimmed);
     }
 
-    let mut parsed_url =
-        Url::parse(&candidate_url).map_err(|e| format!("Invalid URL format: {}", e))?;
+    let mut parsed_url = crate::server::sanitize_url(&candidate_url)
+        .map_err(|e| format!("Target URL rejected: {}", e))?;
 
-    // Strict URL scheme restriction - only HTTP and HTTPS are permitted
-    let mut scheme = parsed_url.scheme().to_string();
-    if scheme != "http" && scheme != "https" {
-        return Err(format!(
-            "Unsupported URL scheme '{}'. Only HTTP and HTTPS are permitted.",
-            scheme
-        ));
-    }
-
-    let mut is_https = scheme == "https";
-    let domain = parsed_url.host_str().unwrap_or_default().to_string();
-
-    // 2. Build HTTP client with custom options & support self-signed backend certs
+    // 2. Build SSRF-guarded request configuration & support self-signed backend certs
     let timeout_secs = opts.timeout_seconds.unwrap_or(15).clamp(2, 120);
+    let timeout = Duration::from_secs(timeout_secs);
     let user_agent_str = opts.user_agent.unwrap_or_else(|| {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 VulnRadar/1.0".to_string()
     });
@@ -95,43 +84,42 @@ pub async fn run_scan(
         }
     }
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .user_agent(user_agent_str)
-        .default_headers(custom_header_map)
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .danger_accept_invalid_certs(true) // Allows auditing backend microservices and self-signed dev/staging servers
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
+    let request_config = crate::ssrf::SafeRequestConfig {
+        timeout,
+        user_agent: Some(user_agent_str.clone()),
+        custom_headers: custom_header_map,
+        max_redirects: 5,
+        danger_accept_invalid_certs: true, // Allows auditing backend microservices and self-signed dev/staging servers
+    };
 
     let mut start_time = Instant::now();
-    let response_result = client.get(parsed_url.as_str()).send().await;
+    let response_result = crate::ssrf::send_get_with_redirects(&parsed_url, &request_config).await;
 
-    let mut response = match response_result {
-        Ok(resp) => resp,
-        Err(err) => {
+    let validated = match response_result {
+        Ok(val) => val,
+        Err(crate::ssrf::SsrfFetchError::Policy(policy_err)) => {
+            return Err(policy_err);
+        }
+        Err(crate::ssrf::SsrfFetchError::Transport(err)) => {
             // If the connection failed on https:// and user did not explicitly force https://,
-            // retry on http:// (essential for backend servers, local APIs, and microservices)
+            // retry on http:// (essential for backend servers, local APIs, and microservices),
+            // still enforcing full URL sanitization, DNS/IP validation, and redirect guards.
             if !had_explicit_scheme && candidate_url.starts_with("https://") {
                 candidate_url = format!("http://{}", trimmed);
-                if let Ok(fallback_url) = Url::parse(&candidate_url) {
-                    parsed_url = fallback_url;
-                    scheme = parsed_url.scheme().to_string();
-                    is_https = scheme == "https";
-                    start_time = Instant::now();
+                let fallback_url = crate::server::sanitize_url(&candidate_url)
+                    .map_err(|e| format!("Target URL rejected on HTTP fallback: {}", e))?;
+                parsed_url = fallback_url;
+                start_time = Instant::now();
 
-                    client.get(parsed_url.as_str()).send().await.map_err(|e| {
-                        format!(
+                crate::ssrf::send_get_with_redirects(&parsed_url, &request_config)
+                    .await
+                    .map_err(|e| match e {
+                        crate::ssrf::SsrfFetchError::Policy(policy_err) => policy_err,
+                        crate::ssrf::SsrfFetchError::Transport(transport_err) => format!(
                             "Failed to connect to target {}: {}\n\nTip: For local backend services or REST APIs, ensure the server process is running, listening, and that the port is accessible.",
-                            candidate_url, e
-                        )
+                            candidate_url, transport_err
+                        ),
                     })?
-                } else {
-                    return Err(format!(
-                        "Failed to connect to target {}: {}",
-                        candidate_url, err
-                    ));
-                }
             } else {
                 return Err(format!(
                     "Failed to connect to target {}: {}\n\nTip: Verify the host and port are reachable. For local or backend services, specify the protocol (e.g., http://localhost:8000) and ensure the service is currently running.",
@@ -140,6 +128,31 @@ pub async fn run_scan(
             }
         }
     };
+
+    parsed_url = validated.final_target.url.clone();
+    let is_https = parsed_url.scheme() == "https";
+    let domain = parsed_url.host_str().unwrap_or_default().to_string();
+
+    // Target-pinned client with Policy::none() for same-origin endpoint/RCE probes.
+    // Sensitive headers are already stripped in `effective_headers` if the initial request redirected cross-origin.
+    let target_client = crate::ssrf::build_pinned_client(
+        &validated.final_target,
+        timeout,
+        Some(&user_agent_str),
+        Some(validated.effective_headers),
+        true,
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Separate recon client without user custom headers (prevents credential leakage to third-party APIs).
+    let recon_client = Client::builder()
+        .timeout(timeout)
+        .user_agent(user_agent_str)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("Failed to initialize recon HTTP client: {}", e))?;
+
+    let mut response = validated.response;
 
     let duration_ms = start_time.elapsed().as_millis() as u64;
     let status_code = response.status().as_u16();
@@ -263,7 +276,7 @@ pub async fn run_scan(
 
     let subdomains_fut = async {
         if opts.include_subdomains.unwrap_or(true) && !domain.is_empty() && !is_private {
-            subdomains::discover_subdomains(&client, &domain).await
+            subdomains::discover_subdomains(&recon_client, &domain).await
         } else {
             Vec::new()
         }
@@ -271,7 +284,7 @@ pub async fn run_scan(
 
     let dns_fut = async {
         if !domain.is_empty() && !is_private {
-            dns::audit_dns_and_email_security(&client, &domain).await
+            dns::audit_dns_and_email_security(&recon_client, &domain).await
         } else {
             (Default::default(), Vec::new())
         }
@@ -283,7 +296,12 @@ pub async fn run_scan(
         .map(crate::wordlists::resolve_wordlist_paths)
         .filter(|paths| !paths.is_empty());
     let endpoints_fut = async {
-        endpoints::audit_endpoints(&client, &parsed_url, resolved_wordlist_paths.as_deref()).await
+        endpoints::audit_endpoints(
+            &target_client,
+            &parsed_url,
+            resolved_wordlist_paths.as_deref(),
+        )
+        .await
     };
 
     let port_scan_enabled = opts.enable_port_scan.unwrap_or(true);
@@ -308,8 +326,9 @@ pub async fn run_scan(
         }
     };
 
-    let rce_fut =
-        async { rce::audit_rce_risks(&client, &parsed_url, &resp_headers, &detected_tech).await };
+    let rce_fut = async {
+        rce::audit_rce_risks(&target_client, &parsed_url, &resp_headers, &detected_tech).await
+    };
 
     // Run async recon concurrently
     let (
@@ -378,6 +397,7 @@ pub async fn run_scan(
 mod tests {
     use super::*;
     use reqwest::header::{HeaderMap, HeaderValue};
+    use url::Url;
 
     #[test]
     fn test_missing_security_headers() {
@@ -529,5 +549,102 @@ mod tests {
             report.findings.iter().any(|f| f.title.contains("/graphql")),
             "Expected finding for exposed /graphql path"
         );
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_rejects_imds_urls() {
+        let blocked_targets = [
+            "http://169.254.169.254/latest/meta-data",
+            "169.254.169.254",
+            "http://[::ffff:169.254.169.254]/",
+            "http://metadata.google.internal./",
+            "metadata.google.internal.",
+            "http://100.100.100.200/",
+            "http://[fe80::1]/",
+            "http://[fd00:ec2::254]/",
+        ];
+
+        for target in blocked_targets {
+            let result = run_scan(target, None).await;
+            assert!(
+                result.is_err(),
+                "Expected run_scan to reject IMDS target '{}'",
+                target
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_blocks_redirect_to_imds() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let resp = "HTTP/1.1 302 Found\r\nLocation: http://[::ffff:169.254.169.254]/latest/meta-data\r\nContent-Length: 0\r\n\r\n";
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let opts = ScanOptions {
+            include_subdomains: Some(false),
+            enable_port_scan: Some(false),
+            timeout_seconds: Some(3),
+            ..Default::default()
+        };
+
+        let result = run_scan(&format!("http://127.0.0.1:{}/", port), Some(opts)).await;
+        assert!(
+            result.is_err(),
+            "run_scan must reject 302 redirect to IPv4-mapped IPv6 IMDS address"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_allows_explicit_loopback_target() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                if first_line.starts_with("GET / ") {
+                    let body = "<html><head><title>Local App</title></head><body>OK</body></html>";
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else {
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                        .await;
+                }
+            }
+        });
+
+        let opts = ScanOptions {
+            include_subdomains: Some(false),
+            enable_port_scan: Some(false),
+            timeout_seconds: Some(3),
+            ..Default::default()
+        };
+
+        let report = run_scan(&format!("http://127.0.0.1:{}/", port), Some(opts))
+            .await
+            .expect("Explicit loopback scan should succeed without regression");
+        assert_eq!(report.status_code, 200);
     }
 }
