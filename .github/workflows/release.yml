@@ -6,6 +6,9 @@ on:
       - "v*"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   release:
     permissions:
@@ -85,30 +88,42 @@ jobs:
       - name: Setup unprivileged build user
         run: |
           useradd -m builduser
-          echo "builduser ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
           chown -R builduser:builduser .
 
       - name: Build .pkg.tar.zst package
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          TAG_NAME="${{ github.ref_name }}"
-          VERSION="${TAG_NAME#v}"
-          su builduser -c "
-            git config --global --add safe.directory '*'
-            cd packaging/aur/vuln-radar-bin
-            sed -i \"s/^pkgver=.*/pkgver=${VERSION}/\" PKGBUILD
-            updpkgsums || true
-            makepkg -f --nodeps
-          "
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG_NAME"
+            exit 1
+          fi
+          export VERSION="${TAG_NAME#v}"
+          su -w VERSION -s /bin/bash builduser <<'EOF'
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          cd packaging/aur/vuln-radar-bin
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" PKGBUILD
+          updpkgsums || true
+          makepkg -f --nodeps
+          EOF
 
       - name: Upload .pkg.tar.zst to GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG_NAME"
+            exit 1
+          fi
           git config --global --add safe.directory '*'
           PKG_PATH=$(find packaging/aur/vuln-radar-bin -name "*.pkg.tar.zst" ! -name "*-debug-*" | head -n 1)
           if [ -n "$PKG_PATH" ]; then
             echo "Uploading Arch package: $PKG_PATH"
-            gh release upload "${{ github.ref_name }}" "$PKG_PATH" --clobber
+            gh release upload "$TAG_NAME" "$PKG_PATH" --clobber
           else
             echo "No valid .pkg.tar.zst file found!"
             exit 1
@@ -119,6 +134,8 @@ jobs:
     needs: release
     if: always() && !cancelled()
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Check WINGET_TOKEN availability
         id: check-token
