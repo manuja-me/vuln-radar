@@ -146,7 +146,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2 flex-1 min-w-[200px] sm:min-w-[280px] max-w-lg">
         <div
-          class="h-9 flex items-center bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1"
+          class="h-9 flex items-center bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 focus-ring-within"
         >
           <Globe class="w-3.5 h-3.5 text-outline mr-2 flex-shrink-0" />
           <input
@@ -156,7 +156,7 @@
             onkeydown={(e) => {
               if (e.key === "Enter") handleQueryDns();
             }}
-            class="bg-transparent font-mono text-xs text-on-surface outline-none w-full"
+            class="bg-transparent font-mono text-xs text-on-surface w-full"
           />
         </div>
 
@@ -419,11 +419,11 @@
           </span>
         </div>
         <div
-          class="flex items-center bg-surface-container-lowest px-2.5 py-1 rounded gap-2 border border-surface-container-high"
+          class="flex items-center bg-surface-container-lowest px-2.5 py-1 rounded gap-2 border border-surface-container-high focus-ring-within"
         >
           <Filter class="w-3 h-3 text-outline" />
           <input
-            class="bg-transparent text-on-surface font-mono text-xs focus:outline-none w-36 placeholder:text-outline"
+            class="bg-transparent text-on-surface font-mono text-xs w-36 placeholder:text-outline"
             placeholder="Filter records..."
             type="text"
             bind:value={searchQuery}
