@@ -1522,7 +1522,7 @@ mod tests {
             }
         });
 
-        let results = analyze_paths(
+        let results = analyze_paths_with_progress(
             format!("http://{}", addr),
             vec![
                 "/plain50m".to_string(),
@@ -1532,6 +1532,7 @@ mod tests {
             Some(5),
             Some(3),
             None,
+            |_| {},
         )
         .await
         .unwrap();
