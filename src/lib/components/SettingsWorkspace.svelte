@@ -15,6 +15,7 @@
     Play,
     Pause,
     RotateCw,
+    AlertTriangle,
     Check,
     ShieldCheck,
     Sparkles,
@@ -75,6 +76,7 @@
   let userAgentInput = $state("");
   let timeoutSeconds = $state(15);
   let includeSubdomains = $state<boolean>(true);
+  let allowInsecureTls = $state<boolean>(false);
 
   // --- Port Scanner Local State ---
   let enablePortScan = $state<boolean>(true);
@@ -100,6 +102,7 @@
       userAgentInput = options?.user_agent || "";
       timeoutSeconds = options?.timeout_seconds || 15;
       includeSubdomains = options?.include_subdomains ?? true;
+      allowInsecureTls = options?.allow_insecure_tls ?? false;
 
       enablePortScan = options?.enable_port_scan ?? true;
       portScanProfile = options?.port_scan_profile || "top20";
@@ -147,6 +150,7 @@
       custom_ports: customPortsInput.trim() ? customPortsInput.trim() : undefined,
       port_timeout_ms: Number(portTimeoutMs) || 800,
       wordlist_config: wordlistConfig,
+      allow_insecure_tls: allowInsecureTls,
     };
 
     if (onApplyOptions) {
@@ -217,7 +221,8 @@
       headerRows.filter((r) => r.key.trim().length > 0).length > 0 ||
       userAgentInput.trim() ||
       timeoutSeconds !== 15 ||
-      includeSubdomains === false
+      includeSubdomains === false ||
+      allowInsecureTls === true
     )
   );
 
@@ -521,6 +526,55 @@
                   </span>
                 </label>
               </div>
+            </div>
+
+            <!-- TLS Verification Control -->
+            <div class="space-y-2.5 pt-2 border-t border-surface-container-high">
+              <span class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
+                TLS Certificate Verification
+              </span>
+              <label
+                class="flex items-start gap-2.5 p-3 bg-surface-container rounded border cursor-pointer transition-colors {allowInsecureTls
+                  ? 'border-error/50 bg-error/5'
+                  : 'border-surface-container-high hover:bg-surface-container-highest'}"
+              >
+                <input
+                  id="settings-allow-insecure-tls"
+                  type="checkbox"
+                  bind:checked={allowInsecureTls}
+                  class="mt-0.5 rounded text-error focus:ring-0 cursor-pointer"
+                />
+                <div class="space-y-0.5">
+                  <span class="text-xs font-mono font-bold uppercase text-on-surface">
+                    Allow Insecure TLS (Self-Signed / Unverified Certificates)
+                  </span>
+                  <p class="text-[11px] font-mono text-outline">
+                    Off by default. Enable only when auditing a trusted local or internal staging
+                    target with a self-signed certificate.
+                  </p>
+                </div>
+              </label>
+
+              {#if allowInsecureTls}
+                <div
+                  role="alert"
+                  class="p-3 bg-error/10 border border-error/40 rounded flex items-start gap-2.5 text-xs font-mono text-error animate-fade-in"
+                >
+                  <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+                  <div class="space-y-1">
+                    <div class="font-bold uppercase tracking-wider">
+                      Warning: TLS Certificate Verification Disabled for Target
+                    </div>
+                    <p class="text-[11px] text-on-surface-variant leading-relaxed">
+                      Requests to the scan target will accept invalid, expired, or self-signed
+                      certificates. Custom headers and auth tokens sent to the target could be
+                      intercepted on untrusted networks. Third-party recon requests (subdomains and
+                      DNS-over-HTTPS) always enforce strict TLS verification and never receive
+                      custom headers.
+                    </p>
+                  </div>
+                </div>
+              {/if}
             </div>
           </div>
 

@@ -30,6 +30,12 @@ pub struct AppState {
     pub server_port: u16,
 }
 
+enum ProbeOutcome {
+    Result(PathProbeResult),
+    TlsError(String),
+    OtherError,
+}
+
 async fn run_blocking<F, T>(f: F) -> Result<T, String>
 where
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -46,10 +52,12 @@ async fn analyze_paths(
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
+    allow_insecure_tls: Option<bool>,
 ) -> Result<Vec<PathProbeResult>, String> {
     const MAX_PATH_PROBE_BODY_BYTES: usize = 64 * 1024;
     let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
+    let insecure_tls = allow_insecure_tls.unwrap_or(false);
 
     let trimmed = target_url.trim();
     if trimmed.is_empty() {
@@ -77,15 +85,16 @@ async fn analyze_paths(
     let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
         .await
         .map_err(|e| e.to_string())?;
-    let base_client = crate::ssrf::build_pinned_client(&base_target, timeout, None, None, true)
-        .map_err(|e| e.to_string())?;
+    let base_client =
+        crate::ssrf::build_pinned_client(&base_target, timeout, None, None, insecure_tls)
+            .map_err(|e| e.to_string())?;
 
     let request_config = Arc::new(crate::ssrf::SafeRequestConfig {
         timeout,
         user_agent: None,
         custom_headers: reqwest::header::HeaderMap::new(),
         max_redirects: 3,
-        danger_accept_invalid_certs: true,
+        danger_accept_invalid_certs: insecure_tls,
     });
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
@@ -100,9 +109,9 @@ async fn analyze_paths(
         let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
         target_probe_url.set_path(&combined_path);
 
+        let base_url_str = base_url.to_string();
         let mut probe_target = base_target.clone();
         probe_target.url = target_probe_url;
-
         tasks.push(tokio::spawn(async move {
             let _permit = sem.acquire().await.ok();
             let start = std::time::Instant::now();
@@ -139,7 +148,7 @@ async fn analyze_paths(
                         None
                     };
 
-                    Some(PathProbeResult {
+                    ProbeOutcome::Result(PathProbeResult {
                         path: clean_path,
                         status,
                         content_length: content_len,
@@ -150,19 +159,41 @@ async fn analyze_paths(
                         body,
                     })
                 }
-                Err(_) => None,
+                Err(crate::ssrf::SsrfFetchError::Transport(err)) => {
+                    if scanner::is_tls_error_message(&err) {
+                        ProbeOutcome::TlsError(scanner::format_tls_error_guidance(
+                            &base_url_str,
+                            &err,
+                        ))
+                    } else {
+                        ProbeOutcome::OtherError
+                    }
+                }
+                Err(crate::ssrf::SsrfFetchError::Policy(_)) => ProbeOutcome::OtherError,
             }
         }));
     }
 
     let mut results = Vec::new();
+    let mut first_tls_error: Option<String> = None;
     for t in tasks {
-        if let Ok(Some(item)) = t.await {
-            results.push(item);
+        if let Ok(outcome) = t.await {
+            match outcome {
+                ProbeOutcome::Result(item) => results.push(item),
+                ProbeOutcome::TlsError(msg) => {
+                    if first_tls_error.is_none() {
+                        first_tls_error = Some(msg);
+                    }
+                }
+                ProbeOutcome::OtherError => {}
+            }
         }
     }
 
-    Ok(results)
+    match (results.is_empty(), first_tls_error) {
+        (true, Some(tls_err)) => Err(tls_err),
+        _ => Ok(results),
+    }
 }
 
 fn apply_saved_triage(db: &Database, report: &mut ScanReport) {
@@ -1070,7 +1101,13 @@ pub fn run() {
                             bg_db.clone(),
                             due_targets,
                             DEFAULT_WATCHDOG_SCAN_CONCURRENCY,
-                            |url| async move { scanner::run_scan(&url, None).await },
+                            |url| async move {
+                                let monitor_opts = ScanOptions {
+                                    allow_insecure_tls: Some(false),
+                                    ..Default::default()
+                                };
+                                scanner::run_scan(&url, Some(monitor_opts)).await
+                            },
                             move |event, payload| {
                                 let _ = handle.emit(event, payload);
                             },
@@ -1477,6 +1514,7 @@ mod tests {
             ],
             Some(5),
             Some(3),
+            None,
         )
         .await
         .unwrap();
@@ -1528,6 +1566,7 @@ mod tests {
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
+            None,
         )
         .await
         .expect("analyze_paths should succeed for explicit loopback target");
@@ -1551,6 +1590,7 @@ mod tests {
             vec!["/latest/meta-data".to_string()],
             Some(2),
             Some(2),
+            None,
         )
         .await;
         assert!(res.is_err());

@@ -228,6 +228,8 @@ pub struct ScanOptions {
     pub port_timeout_ms: Option<u64>,
     #[serde(default, alias = "wordlistConfig", alias = "wordlist_config")]
     pub wordlist_config: Option<WordlistConfig>,
+    #[serde(default, alias = "allowInsecureTls", alias = "allow_insecure_tls")]
+    pub allow_insecure_tls: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -501,5 +503,24 @@ mod tests {
         assert_eq!(params.base_words, vec!["admin", "api"]);
         assert!(params.include_dotfiles);
         assert!(params.include_backups);
+    }
+
+    #[test]
+    fn test_scan_options_allow_insecure_tls_defaults_strict() {
+        let default_opts = ScanOptions::default();
+        assert_eq!(default_opts.allow_insecure_tls, None);
+        assert!(!default_opts.allow_insecure_tls.unwrap_or(false));
+
+        let empty_json: ScanOptions =
+            serde_json::from_str("{}").expect("Failed to deserialize empty ScanOptions");
+        assert_eq!(empty_json.allow_insecure_tls, None);
+
+        let snake_json: ScanOptions = serde_json::from_str(r#"{"allow_insecure_tls": true}"#)
+            .expect("Failed to deserialize snake_case allow_insecure_tls");
+        assert_eq!(snake_json.allow_insecure_tls, Some(true));
+
+        let camel_json: ScanOptions = serde_json::from_str(r#"{"allowInsecureTls": true}"#)
+            .expect("Failed to deserialize camelCase allowInsecureTls");
+        assert_eq!(camel_json.allow_insecure_tls, Some(true));
     }
 }
