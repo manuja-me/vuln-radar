@@ -178,8 +178,8 @@
           </span>
         </div>
         <p class="text-xs text-outline font-mono mt-0.5">
-          Orchestrate sequential vulnerability reconnaissance across multiple web domains and
-          services
+          Orchestrate bounded concurrent vulnerability reconnaissance across multiple web domains
+          and services
         </p>
       </div>
     </div>
@@ -222,8 +222,8 @@
             </span>
           </h3>
           <p class="text-[11px] text-outline font-mono mt-0.5">
-            Enter one domain or URL per line. Audits are processed sequentially to avoid socket
-            exhaustion.
+            Enter one domain or URL per line. Up to 4 audits run concurrently to speed up fleet
+            scans while avoiding socket exhaustion.
           </p>
         </div>
 
