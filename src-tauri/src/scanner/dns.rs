@@ -127,10 +127,7 @@ fn dns_finding(
     .with_refs(refs)
 }
 
-pub async fn audit_dns_and_email_security(
-    _client: &Client,
-    domain: &str,
-) -> (DnsSecurityReport, Vec<Finding>) {
+pub async fn audit_dns_and_email_security(domain: &str) -> (DnsSecurityReport, Vec<Finding>) {
     let clean_domain = domain.trim_start_matches("www.").to_lowercase();
     let mut report = DnsSecurityReport {
         domain: clean_domain.clone(),

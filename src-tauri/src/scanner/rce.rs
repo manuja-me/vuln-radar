@@ -1,7 +1,7 @@
 use crate::models::{Category, Finding, Severity};
 use crate::scanner::http::read_bounded_text;
+use crate::scanner::ScopedHttpClient;
 use reqwest::header::HeaderMap;
-use reqwest::Client;
 use std::time::Duration;
 use url::Url;
 
@@ -9,7 +9,7 @@ const MAX_RCE_PROBE_BODY_BYTES: usize = 256 * 1024;
 
 /// Audits URL query parameters, server/technology headers, and high-risk exposed endpoints for RCE risks.
 pub async fn audit_rce_risks(
-    client: &Client,
+    client: &ScopedHttpClient,
     parsed_url: &Url,
     headers: &HeaderMap,
     technologies: &[String],
@@ -298,7 +298,10 @@ pub fn audit_version_cves(
 }
 
 /// Safely probes high-risk management and debug endpoints commonly abused for RCE.
-pub async fn probe_dangerous_rce_endpoints(client: &Client, base_url: &Url) -> Vec<Finding> {
+pub async fn probe_dangerous_rce_endpoints(
+    client: &ScopedHttpClient,
+    base_url: &Url,
+) -> Vec<Finding> {
     let probes = [
         (
             "/actuator/env",
@@ -359,9 +362,7 @@ pub async fn probe_dangerous_rce_endpoints(client: &Client, base_url: &Url) -> V
             let client = client.clone();
             set.spawn(async move {
                 let req = client
-                    .get(probe_url.as_str())
-                    .timeout(Duration::from_secs(4))
-                    .send()
+                    .get(&probe_url, Some(Duration::from_secs(4)))
                     .await;
 
                 if let Ok(resp) = req {
@@ -502,11 +503,12 @@ mod tests {
             }
         });
 
-        let client = Client::builder()
+        let raw_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
         let base_url = Url::parse(&format!("http://{}", addr)).unwrap();
+        let client = ScopedHttpClient::new(raw_client, base_url.clone(), HeaderMap::new());
 
         let findings = probe_dangerous_rce_endpoints(&client, &base_url).await;
 

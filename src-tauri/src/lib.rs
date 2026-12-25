@@ -498,12 +498,7 @@ async fn query_dns(domain: String) -> Result<models::DnsSecurityReport, String> 
         return Err("Target domain cannot be empty.".to_string());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let (report, _) = scanner::dns::audit_dns_and_email_security(&client, &clean).await;
+    let (report, _) = scanner::dns::audit_dns_and_email_security(&clean).await;
     Ok(report)
 }
 

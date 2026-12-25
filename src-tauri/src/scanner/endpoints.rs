@@ -1,6 +1,6 @@
 use crate::models::{Category, EndpointReport, Finding, Severity};
 use crate::scanner::http::read_bounded_text;
-use reqwest::Client;
+use crate::scanner::ScopedHttpClient;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
@@ -88,7 +88,7 @@ impl PathProbeDef {
 }
 
 pub async fn audit_endpoints(
-    client: &Client,
+    client: &ScopedHttpClient,
     base_url: &Url,
     custom_paths: Option<&[String]>,
 ) -> (EndpointReport, Vec<Finding>) {
@@ -98,12 +98,7 @@ pub async fn audit_endpoints(
     // 1. Run Pre-flight Probes Concurrently: /robots.txt, /.well-known/security.txt, and Soft-404 Baseline
     let robots_fut = async {
         if let Ok(robots_url) = base_url.join("/robots.txt") {
-            if let Ok(resp) = client
-                .get(robots_url.as_str())
-                .timeout(Duration::from_secs(4))
-                .send()
-                .await
-            {
+            if let Ok(resp) = client.get(&robots_url, Some(Duration::from_secs(4))).await {
                 if resp.status().is_success() {
                     return read_bounded_text(resp, MAX_ENDPOINT_BODY_BYTES).await.ok();
                 }
@@ -114,12 +109,7 @@ pub async fn audit_endpoints(
 
     let sec_fut = async {
         if let Ok(sec_url) = base_url.join("/.well-known/security.txt") {
-            if let Ok(resp) = client
-                .get(sec_url.as_str())
-                .timeout(Duration::from_secs(4))
-                .send()
-                .await
-            {
+            if let Ok(resp) = client.get(&sec_url, Some(Duration::from_secs(4))).await {
                 if resp.status().is_success() {
                     return read_bounded_text(resp, MAX_ENDPOINT_BODY_BYTES).await.ok();
                 }
@@ -263,7 +253,7 @@ async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> Str
 }
 
 async fn probe_custom_paths(
-    client: &Client,
+    client: &ScopedHttpClient,
     base_url: &Url,
     baseline: &BaselineProbe,
     custom_paths: &[String],
@@ -298,9 +288,7 @@ async fn probe_custom_paths(
         set.spawn(async move {
             let _permit = sem.acquire().await.ok()?;
             let resp = client
-                .get(probe_url.as_str())
-                .timeout(Duration::from_secs(4))
-                .send()
+                .get(&probe_url, Some(Duration::from_secs(4)))
                 .await
                 .ok()?;
 
@@ -377,7 +365,7 @@ async fn probe_custom_paths(
 
 /// Probes a randomized non-existent path to detect wildcard routing, Single Page Applications,
 /// and custom 200 OK soft-404 pages. This baseline is essential for eliminating false positives.
-async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselineProbe {
+async fn probe_soft_404_baseline(client: &ScopedHttpClient, base_url: &Url) -> BaselineProbe {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -395,12 +383,7 @@ async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselinePro
         }
     };
 
-    let resp = match client
-        .get(probe_url.as_str())
-        .timeout(Duration::from_secs(4))
-        .send()
-        .await
-    {
+    let resp = match client.get(&probe_url, Some(Duration::from_secs(4))).await {
         Ok(r) => r,
         Err(_) => {
             return BaselineProbe {
@@ -758,7 +741,7 @@ fn verify_signature(check: CheckType, content_type: &str, body: &str) -> (bool, 
 }
 
 async fn probe_vulnerable_paths(
-    client: &Client,
+    client: &ScopedHttpClient,
     base_url: &Url,
     baseline: &BaselineProbe,
     probes: Vec<PathProbeDef>,
@@ -777,9 +760,7 @@ async fn probe_vulnerable_paths(
             let target_url = base_url.join(probe.path).ok()?;
 
             let resp = client
-                .get(target_url.as_str())
-                .timeout(Duration::from_secs(4))
-                .send()
+                .get(&target_url, Some(Duration::from_secs(4)))
                 .await
                 .ok()?;
 
@@ -1151,11 +1132,16 @@ mod tests {
             }
         });
 
-        let client = Client::builder()
+        let raw_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
         let base_url = Url::parse(&format!("http://{}", addr)).unwrap();
+        let client = ScopedHttpClient::new(
+            raw_client,
+            base_url.clone(),
+            reqwest::header::HeaderMap::new(),
+        );
         let custom_paths = vec!["/custom-huge".to_string()];
 
         let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
@@ -1276,11 +1262,17 @@ mod tests {
         (url, handle)
     }
 
-    fn test_client() -> Client {
-        Client::builder()
+    fn test_client(base_url: &Url) -> ScopedHttpClient {
+        let raw_client = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .build()
-            .expect("build test client")
+            .expect("build test client");
+        ScopedHttpClient::new(
+            raw_client,
+            base_url.clone(),
+            reqwest::header::HeaderMap::new(),
+        )
     }
 
     #[tokio::test]
@@ -1298,7 +1290,7 @@ mod tests {
         })
         .await;
 
-        let client = test_client();
+        let client = test_client(&base_url);
         let builtin_count = get_vulnerability_path_definitions().len();
 
         let custom_paths = vec![
@@ -1367,7 +1359,7 @@ mod tests {
         })
         .await;
 
-        let client = test_client();
+        let client = test_client(&base_url);
         let custom_paths = vec!["soft-missing".to_string(), "real-api".to_string()];
         let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
 
@@ -1397,7 +1389,7 @@ mod tests {
         })
         .await;
 
-        let client = test_client();
+        let client = test_client(&base_url);
         let custom_paths = vec!["huge-file".to_string()];
         let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
 
@@ -1436,7 +1428,7 @@ mod tests {
         })
         .await;
 
-        let client = test_client();
+        let client = test_client(&base_url);
         let custom_paths: Vec<String> = (0..40).map(|i| format!("bench-{:02}", i)).collect();
 
         let start = Instant::now();
