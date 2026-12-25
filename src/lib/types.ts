@@ -219,9 +219,33 @@ export interface MonitorTarget {
 
 export interface BatchScanItem {
   url: string;
-  status: "pending" | "scanning" | "completed" | "failed";
+  status: "pending" | "scanning" | "completed" | "failed" | "cancelled";
   report?: ScanReport | null;
   error?: string | null;
+}
+
+export interface ScanProgressEvent {
+  target_url: string;
+  module: string;
+  status: "pending" | "running" | "completed" | "skipped" | "cancelled";
+  completed_steps: number;
+  total_steps: number;
+  message: string;
+}
+
+export interface BatchScanProgressEvent {
+  index: number;
+  total: number;
+  completed: number;
+  item: BatchScanItem;
+  cancelled: boolean;
+}
+
+export interface PathProbeProgressEvent {
+  completed: number;
+  total: number;
+  result?: PathProbeResult | null;
+  cancelled: boolean;
 }
 
 export type SwissTheme = "swiss-dark" | "swiss-light";

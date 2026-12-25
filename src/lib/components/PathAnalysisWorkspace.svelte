@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { PathProbeResult, WordlistRecord, DynamicWordlistParams } from "$lib/types";
+  import type {
+    PathProbeResult,
+    PathProbeProgressEvent,
+    WordlistRecord,
+    DynamicWordlistParams,
+  } from "$lib/types";
   import {
     fetchWordlistsFromBackend,
     saveWordlistToBackend,
@@ -58,8 +63,11 @@
   let savedWordlists = $state<WordlistRecord[]>([]);
   let selectedPreset = $state<string>("sensitive");
   let isAnalyzing = $state<boolean>(false);
+  let isCancelling = $state<boolean>(false);
+  let probedCount = $state<number>(0);
   let analysisError = $state<string | null>(null);
   let results = $state<PathProbeResult[]>([]);
+  let fallbackAbortController: AbortController | null = null;
   let filterCategory = $state<"all" | "content_only" | "status_200" | "status_403" | "status_3xx">(
     "all"
   );
@@ -97,8 +105,30 @@
     }
   });
 
-  onMount(async () => {
-    await loadWordlists();
+  onMount(() => {
+    loadWordlists();
+
+    let unlistenPathProgress: (() => void) | null = null;
+    (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlistenPathProgress = await listen<PathProbeProgressEvent>(
+          "path_probe_progress",
+          (event) => {
+            const payload = event.payload;
+            probedCount = payload.completed;
+            if (payload.result) {
+              results = [...results, payload.result];
+            }
+          }
+        );
+      } catch {}
+    })();
+
+    return () => {
+      if (unlistenPathProgress) unlistenPathProgress();
+      if (fallbackAbortController) fallbackAbortController.abort();
+    };
   });
 
   async function loadWordlists() {
@@ -185,6 +215,17 @@
     }
   }
 
+  async function stopAnalysis() {
+    if (!isAnalyzing || isCancelling) return;
+    isCancelling = true;
+    if (fallbackAbortController) {
+      fallbackAbortController.abort();
+    }
+    try {
+      await invokeTauri<boolean>("cancel_scan", { scope: "paths" });
+    } catch {}
+  }
+
   async function startAnalysis() {
     let url = targetUrl.trim();
     if (!url || parsedPaths.length === 0 || isAnalyzing) return;
@@ -194,6 +235,8 @@
     }
 
     isAnalyzing = true;
+    isCancelling = false;
+    probedCount = 0;
     analysisError = null;
     results = [];
     expandedPaths = {};
@@ -206,29 +249,49 @@
         timeoutSeconds: Math.ceil(Number(timeoutMs) / 1000) || 5,
       });
       results = probeResults;
+      probedCount = parsedPaths.length;
     } catch (e: any) {
-      console.warn("Backend analyze_paths failed, falling back to client fetch:", e);
-      analysisError = typeof e === "string" ? e : e?.message || "Path probe execution failed.";
-      try {
-        await clientSideFallbackScan(url, parsedPaths);
-      } catch {}
+      const errStr = typeof e === "string" ? e : e?.message || "Path probe execution failed.";
+      if (isCancelling || errStr.toLowerCase().includes("cancelled")) {
+        analysisError = null;
+        showToastMsg("Path Radar scan cancelled");
+      } else {
+        console.warn("Backend analyze_paths failed, falling back to client fetch:", e);
+        analysisError = errStr;
+        try {
+          await clientSideFallbackScan(url, parsedPaths);
+        } catch {}
+      }
     } finally {
       isAnalyzing = false;
+      isCancelling = false;
+      fallbackAbortController = null;
     }
   }
 
   async function clientSideFallbackScan(baseUrl: string, paths: string[]) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const probeResults: PathProbeResult[] = [];
+    const controller = new AbortController();
+    fallbackAbortController = controller;
 
     for (const p of paths) {
+      if (controller.signal.aborted) {
+        break;
+      }
+
       const fullUrl = `${cleanBase}${p}`;
       const start = performance.now();
+      const reqController = new AbortController();
+      const onOuterAbort = () => reqController.abort();
+      controller.signal.addEventListener("abort", onOuterAbort, { once: true });
+      const timer = setTimeout(() => reqController.abort(), timeoutMs);
+
       try {
         const resp = await fetch(fullUrl, {
           method: "GET",
           headers: { Accept: "*/*" },
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: reqController.signal,
         });
         const elapsed = Math.round(performance.now() - start);
         const status = resp.status;
@@ -242,7 +305,7 @@
           body = text.slice(0, 65536);
         } catch {}
 
-        probeResults.push({
+        const item: PathProbeResult = {
           path: p,
           status,
           content_length: contentLen,
@@ -251,10 +314,25 @@
           has_content: contentLen > 0,
           is_found: status < 400,
           body,
-        });
-      } catch {}
+        };
+        probeResults.push(item);
+        results = [...probeResults];
+      } catch {
+        if (controller.signal.aborted) {
+          break;
+        }
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener("abort", onOuterAbort);
+      }
+
+      probedCount += 1;
     }
-    if (probeResults.length > 0) {
+
+    if (controller.signal.aborted) {
+      analysisError = null;
+      showToastMsg("Path Radar scan cancelled");
+    } else if (probeResults.length > 0) {
       results = probeResults;
       analysisError = null;
     }
@@ -552,6 +630,18 @@
         </button>
       {/if}
 
+      {#if isAnalyzing}
+        <button
+          type="button"
+          onclick={stopAnalysis}
+          disabled={isCancelling}
+          class="h-9 flex items-center gap-1.5 bg-error/10 hover:bg-error/20 border border-error/40 text-error px-3.5 rounded font-mono text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <Square class="w-3.5 h-3.5 fill-current" />
+          <span>{isCancelling ? "Stopping..." : "Stop Path Radar"}</span>
+        </button>
+      {/if}
+
       <button
         type="button"
         onclick={startAnalysis}
@@ -560,7 +650,7 @@
       >
         {#if isAnalyzing}
           <RefreshCw class="w-3.5 h-3.5 animate-spin" />
-          <span>Scanning ({results.length}/{parsedPaths.length})</span>
+          <span>Scanning ({probedCount}/{parsedPaths.length})</span>
         {:else}
           <Play class="w-3.5 h-3.5 fill-current" />
           <span>Start Path Radar ({parsedPaths.length})</span>
@@ -691,7 +781,7 @@
       <div
         class="bg-secondary h-full rounded-full transition-all duration-300"
         style="width: {parsedPaths.length > 0
-          ? Math.min(100, Math.round((results.length / parsedPaths.length) * 100))
+          ? Math.min(100, Math.round((probedCount / parsedPaths.length) * 100))
           : 0}%;"
       ></div>
     </div>

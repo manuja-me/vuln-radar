@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { ScanReport, ScanSummary, ScanOptions, MonitorTarget } from "$lib/types";
+  import type {
+    ScanReport,
+    ScanSummary,
+    ScanOptions,
+    MonitorTarget,
+    ScanProgressEvent,
+  } from "$lib/types";
   import AppHeader from "$lib/components/AppHeader.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import AuditWorkspace from "$lib/components/AuditWorkspace.svelte";
@@ -16,14 +22,34 @@
   import ShortcutsModal from "$lib/components/ShortcutsModal.svelte";
   import UpdateModal from "$lib/components/UpdateModal.svelte";
   import Toast from "$lib/components/Toast.svelte";
-  import { AlertOctagon, Bell, CheckCircle2, Loader2, X } from "lucide-svelte";
+  import {
+    AlertOctagon,
+    Bell,
+    CheckCircle2,
+    Circle,
+    Loader2,
+    MinusCircle,
+    Square,
+    X,
+  } from "lucide-svelte";
+
+  type ModuleStatus = "pending" | "running" | "completed" | "skipped" | "cancelled";
 
   let targetUrl = $state("https://example.com");
   let isScanning = $state(false);
+  let isCancelling = $state(false);
   let scanError = $state<string | null>(null);
   let report = $state<ScanReport | null>(null);
   let history = $state<ScanSummary[]>([]);
   let monitors = $state<MonitorTarget[]>([]);
+  let scanModules = $state<Record<string, ModuleStatus>>({
+    headers: "pending",
+    ports: "pending",
+    dns: "pending",
+    heuristics: "pending",
+  });
+  let scanProgressPercent = $state(0);
+  let scanProgressMessage = $state("Initializing security audit...");
 
   // Scan Configuration - Default port scan enabled with Top 20
   let scanOptions = $state<ScanOptions>({
@@ -200,6 +226,7 @@
     loadMonitors();
 
     let unlistenWatchdog: (() => void) | null = null;
+    let unlistenScanProgress: (() => void) | null = null;
     (async () => {
       try {
         const { listen } = await import("@tauri-apps/api/event");
@@ -209,15 +236,51 @@
           loadHistory();
           showToast(`Watchdog: Security alert on ${event.payload.target_url}`, "error");
         });
+        unlistenScanProgress = await listen<ScanProgressEvent>("scan_progress", (event) => {
+          const payload = event.payload;
+          if (payload.module in scanModules) {
+            scanModules[payload.module] = payload.status;
+          }
+          if (payload.total_steps > 0) {
+            scanProgressPercent = Math.min(
+              100,
+              Math.round((payload.completed_steps / payload.total_steps) * 100)
+            );
+          }
+          if (payload.message) {
+            scanProgressMessage = payload.message;
+          }
+        });
       } catch {}
     })();
 
     return () => {
       window.removeEventListener("keydown", handleKeydown);
       if (unlistenWatchdog) unlistenWatchdog();
+      if (unlistenScanProgress) unlistenScanProgress();
       if (toastTimer) clearTimeout(toastTimer);
     };
   });
+
+  function resetScanProgress() {
+    scanModules = {
+      headers: "pending",
+      ports: "pending",
+      dns: "pending",
+      heuristics: "pending",
+    };
+    scanProgressPercent = 0;
+    scanProgressMessage = "Connecting to target...";
+  }
+
+  async function handleCancelScan() {
+    if (!isScanning || isCancelling) return;
+    isCancelling = true;
+    scanProgressMessage = "Cancelling active security audit...";
+    try {
+      await invokeTauri<boolean>("cancel_scan", { scope: "single" });
+    } catch {}
+  }
 
   async function handleScan(overrideUrl?: string) {
     const url = (overrideUrl || targetUrl).trim();
@@ -227,7 +290,9 @@
     }
 
     isScanning = true;
+    isCancelling = false;
     scanError = null;
+    resetScanProgress();
 
     try {
       const res = await invokeTauri<ScanReport>("scan_target", {
@@ -249,10 +314,16 @@
       }
     } catch (e: any) {
       const errStr = typeof e === "string" ? e : e?.message || "Audit failed to execute.";
-      scanError = errStr;
-      showToast(errStr, "error");
+      if (isCancelling || errStr.toLowerCase().includes("cancelled")) {
+        scanError = null;
+        showToast("Security audit cancelled", "info");
+      } else {
+        scanError = errStr;
+        showToast(errStr, "error");
+      }
     } finally {
       isScanning = false;
+      isCancelling = false;
     }
   }
 
@@ -388,6 +459,40 @@
     </div>
   {/if}
 
+  <!-- Dismissible Scan Error Banner -->
+  {#if scanError}
+    <div
+      class="bg-error-container text-on-error-container border-b border-error/40 px-4 py-2 text-xs flex items-center justify-between gap-4 animate-fade-in flex-shrink-0 print:hidden"
+      role="alert"
+    >
+      <div class="flex items-center gap-2.5 min-w-0">
+        <AlertOctagon class="w-4 h-4 text-error flex-shrink-0" />
+        <span class="font-bold uppercase tracking-wider font-mono text-[10px] shrink-0">
+          Audit Execution Failed:
+        </span>
+        <span class="truncate font-mono text-on-surface" title={scanError}>{scanError}</span>
+      </div>
+      <div class="flex items-center gap-2 flex-shrink-0">
+        <button
+          type="button"
+          onclick={() => handleScan()}
+          class="px-2.5 py-1 bg-primary text-on-primary font-bold rounded text-xs cursor-pointer transition-all shadow-sm"
+        >
+          Retry Audit
+        </button>
+        <button
+          type="button"
+          onclick={() => (scanError = null)}
+          class="px-2 py-1 border border-error/40 text-on-error-container hover:bg-error/10 font-bold rounded text-xs cursor-pointer transition-colors flex items-center gap-1"
+          aria-label="Dismiss error"
+        >
+          <X class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline">Dismiss</span>
+        </button>
+      </div>
+    </div>
+  {/if}
+
   <!-- Main Body Layout: Vertical Sidebar + Active Workspace View -->
   <div class="flex-1 flex overflow-hidden">
     <Sidebar
@@ -400,6 +505,7 @@
       {isScanning}
       onCheckUpdates={handleCheckUpdates}
       onSelectWorkspace={(ws) => {
+        scanError = null;
         currentWorkspace = ws as any;
       }}
     />
@@ -436,59 +542,66 @@
             </div>
           </div>
 
+          <!-- Live Progress Bar & Phase Status -->
+          <div class="space-y-1.5 text-left">
+            <div class="flex items-center justify-between text-[11px] text-on-surface-variant">
+              <span class="truncate pr-2">{scanProgressMessage}</span>
+              <span class="font-bold text-primary shrink-0">{scanProgressPercent}%</span>
+            </div>
+            <div
+              class="w-full h-1.5 bg-surface-container-lowest rounded-full overflow-hidden border border-surface-container-high"
+            >
+              <div
+                class="h-full bg-primary transition-all duration-300"
+                style="width: {scanProgressPercent}%"
+              ></div>
+            </div>
+          </div>
+
           <!-- Active Pipeline Modules Checklist -->
           <div
-            class="grid grid-cols-2 gap-2 text-left text-xs pt-3 border-t border-surface-container-high text-on-surface-variant"
+            class="grid grid-cols-2 gap-2.5 text-left text-xs pt-3 border-t border-surface-container-high text-on-surface-variant"
           >
-            <div class="flex items-center gap-2">
-              <CheckCircle2 class="w-3.5 h-3.5 text-tertiary" />
-              <span>HTTP HEADERS</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <CheckCircle2 class="w-3.5 h-3.5 text-tertiary" />
-              <span>PORT DISCOVERY</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <CheckCircle2 class="w-3.5 h-3.5 text-tertiary" />
-              <span>DOH ANTI-SPOOF</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <CheckCircle2 class="w-3.5 h-3.5 text-tertiary" />
-              <span>SCA CVE HEURISTICS</span>
-            </div>
+            {#each [{ key: "headers", label: "HTTP HEADERS" }, { key: "ports", label: "PORT DISCOVERY" }, { key: "dns", label: "DOH ANTI-SPOOF" }, { key: "heuristics", label: "SCA CVE HEURISTICS" }] as mod}
+              {@const status = scanModules[mod.key] ?? "pending"}
+              <div class="flex items-center gap-2">
+                {#if status === "completed"}
+                  <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+                {:else if status === "running"}
+                  <Loader2 class="w-3.5 h-3.5 text-primary animate-spin shrink-0" />
+                {:else if status === "skipped"}
+                  <MinusCircle class="w-3.5 h-3.5 text-outline shrink-0" />
+                {:else}
+                  <Circle class="w-3.5 h-3.5 text-outline/50 shrink-0" />
+                {/if}
+                <span
+                  class={status === "completed"
+                    ? "text-on-surface"
+                    : status === "running"
+                      ? "text-primary font-bold"
+                      : "text-outline"}
+                >
+                  {mod.label}
+                </span>
+              </div>
+            {/each}
           </div>
-        </div>
 
-        <!-- 2. SCAN ERROR HUD -->
-      {:else if scanError}
-        <div
-          class="my-auto max-w-xl mx-auto w-full p-6 bg-surface-container-low border border-error/40 rounded space-y-4 text-error animate-fade-in font-mono"
-        >
-          <div class="flex items-start gap-3">
-            <AlertOctagon class="w-6 h-6 text-error flex-shrink-0 mt-0.5" />
-            <div class="space-y-1.5 flex-1">
-              <h3 class="text-sm font-bold uppercase tracking-wider">Audit Execution Failed</h3>
-              <p
-                class="text-xs text-on-surface-variant bg-surface-container-lowest p-3 rounded border border-error/20 break-all leading-relaxed"
-              >
-                {scanError}
-              </p>
-            </div>
-          </div>
-          <div
-            class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high"
-          >
+          <!-- Cancel Scan Action -->
+          <div class="pt-2 border-t border-surface-container-high flex justify-center">
             <button
               type="button"
-              onclick={() => handleScan()}
-              class="px-4 py-1.5 bg-primary text-on-primary rounded text-xs font-bold uppercase transition-opacity cursor-pointer hover:opacity-90"
+              onclick={handleCancelScan}
+              disabled={isCancelling}
+              class="px-4 py-2 bg-error/10 hover:bg-error/20 border border-error/40 text-error rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
-              Retry Audit
+              <Square class="w-3.5 h-3.5 fill-current" />
+              <span>{isCancelling ? "Cancelling..." : "Cancel Scan"}</span>
             </button>
           </div>
         </div>
 
-        <!-- 3. WORKSPACE 01: POSTURE AUDIT DASHBOARD -->
+        <!-- 2. WORKSPACE 01: POSTURE AUDIT DASHBOARD -->
       {:else if currentWorkspace === "audit"}
         <AuditWorkspace
           bind:targetUrl

@@ -9,25 +9,85 @@ pub mod wordlists;
 use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
-    BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanOptions, ScanReport,
-    ScanSummary, WordlistRecord,
+    BatchScanItem, BatchScanProgressEvent, DynamicWordlistParams, MonitorTarget,
+    PathProbeProgressEvent, PathProbeResult, ScanOptions, ScanReport, ScanSummary, WordlistRecord,
 };
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, Manager, State};
+use tokio_util::sync::CancellationToken;
+
+type CancelTokenMap = Arc<Mutex<HashMap<String, (u64, CancellationToken)>>>;
+
+static NEXT_CANCEL_TOKEN_ID: AtomicU64 = AtomicU64::new(1);
 
 pub struct AppState {
     pub db: Arc<Database>,
     pub server_port: u16,
+    pub cancel_tokens: CancelTokenMap,
+}
+
+struct CancellationGuard {
+    tokens: CancelTokenMap,
+    scope: String,
+    id: u64,
+}
+
+impl Drop for CancellationGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.tokens.lock() {
+            if map.get(&self.scope).is_some_and(|(id, _)| *id == self.id) {
+                map.remove(&self.scope);
+            }
+        }
+    }
+}
+
+fn register_cancellation_token(
+    tokens: &CancelTokenMap,
+    scope: &str,
+) -> (CancellationToken, CancellationGuard) {
+    let id = NEXT_CANCEL_TOKEN_ID.fetch_add(1, Ordering::SeqCst);
+    let token = CancellationToken::new();
+    if let Ok(mut map) = tokens.lock() {
+        if let Some((_, existing)) = map.insert(scope.to_string(), (id, token.clone())) {
+            existing.cancel();
+        }
+    }
+    let guard = CancellationGuard {
+        tokens: tokens.clone(),
+        scope: scope.to_string(),
+        id,
+    };
+    (token, guard)
 }
 
 #[tauri::command]
-async fn analyze_paths(
+fn cancel_scan(state: State<'_, AppState>, scope: String) -> Result<bool, String> {
+    let scope_key = scope.trim().to_lowercase();
+    if let Ok(map) = state.cancel_tokens.lock() {
+        if let Some((_, token)) = map.get(&scope_key) {
+            token.cancel();
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+async fn execute_path_analysis(
     target_url: String,
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
+    cancel_token: CancellationToken,
+    on_progress: Option<Arc<dyn Fn(PathProbeProgressEvent) + Send + Sync>>,
 ) -> Result<Vec<PathProbeResult>, String> {
+    if cancel_token.is_cancelled() {
+        return Err(scanner::SCAN_CANCELLED_ERR.to_string());
+    }
+
     let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
 
@@ -59,25 +119,45 @@ async fn analyze_paths(
 
     let base_url = crate::server::sanitize_url(&candidate_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
+    let total = sanitized_paths.len();
+    let completed_counter = Arc::new(AtomicUsize::new(0));
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
-    let mut tasks = Vec::new();
+    let mut tasks = Vec::with_capacity(total);
 
     for clean_path in sanitized_paths {
+        if cancel_token.is_cancelled() {
+            break;
+        }
+
         let sem = semaphore.clone();
         let client_clone = client.clone();
+        let child_token = cancel_token.child_token();
+        let progress_cb = on_progress.clone();
+        let completed_ref = completed_counter.clone();
         let mut target_probe_url = base_url.clone();
         let base_prefix = target_probe_url.path().trim_end_matches('/');
         let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
         target_probe_url.set_path(&combined_path);
 
         tasks.push(tokio::spawn(async move {
-            let _permit = sem.acquire().await.ok();
+            let _permit = tokio::select! {
+                _ = child_token.cancelled() => return None,
+                permit = sem.acquire() => permit.ok()?,
+            };
+
+            if child_token.is_cancelled() {
+                return None;
+            }
+
             let start = std::time::Instant::now();
-            let res = client_clone.get(target_probe_url).send().await;
+            let res = tokio::select! {
+                _ = child_token.cancelled() => return None,
+                r = client_clone.get(target_probe_url).send() => r,
+            };
             let elapsed = start.elapsed().as_millis() as u64;
 
-            match res {
+            let item = match res {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
                     let content_type = resp
@@ -86,7 +166,10 @@ async fn analyze_paths(
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or("")
                         .to_string();
-                    let body_bytes = resp.bytes().await.unwrap_or_default();
+                    let body_bytes = tokio::select! {
+                        _ = child_token.cancelled() => return None,
+                        bytes = resp.bytes() => bytes.unwrap_or_default(),
+                    };
                     let content_len = body_bytes.len();
                     let is_found = status != 404 && status != 0;
                     let has_content = content_len > 0 && is_found;
@@ -109,7 +192,21 @@ async fn analyze_paths(
                     })
                 }
                 Err(_) => None,
+            };
+
+            if !child_token.is_cancelled() {
+                let completed = completed_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                if let Some(cb) = &progress_cb {
+                    cb(PathProbeProgressEvent {
+                        completed,
+                        total,
+                        result: item.clone(),
+                        cancelled: false,
+                    });
+                }
             }
+
+            item
         }));
     }
 
@@ -120,11 +217,50 @@ async fn analyze_paths(
         }
     }
 
+    if cancel_token.is_cancelled() {
+        if let Some(cb) = &on_progress {
+            cb(PathProbeProgressEvent {
+                completed: completed_counter.load(Ordering::SeqCst),
+                total,
+                result: None,
+                cancelled: true,
+            });
+        }
+        return Err(scanner::SCAN_CANCELLED_ERR.to_string());
+    }
+
     Ok(results)
 }
 
 #[tauri::command]
+async fn analyze_paths(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    target_url: String,
+    paths: Vec<String>,
+    timeout_seconds: Option<u64>,
+    concurrency: Option<usize>,
+) -> Result<Vec<PathProbeResult>, String> {
+    let (cancel_token, _guard) = register_cancellation_token(&state.cancel_tokens, "paths");
+    let app_handle = app.clone();
+    let on_progress: Arc<dyn Fn(PathProbeProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+        let _ = app_handle.emit("path_probe_progress", &ev);
+    });
+
+    execute_path_analysis(
+        target_url,
+        paths,
+        timeout_seconds,
+        concurrency,
+        cancel_token,
+        Some(on_progress),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn scan_target(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     target_url: Option<String>,
     url: Option<String>,
@@ -133,47 +269,160 @@ async fn scan_target(
     let effective_url = target_url
         .or(url)
         .ok_or_else(|| "Target URL cannot be empty.".to_string())?;
-    let report = scanner::run_scan(&effective_url, options).await?;
+    let (cancel_token, _guard) = register_cancellation_token(&state.cancel_tokens, "single");
+    let app_handle = app.clone();
+    let on_progress: scanner::ProgressCallback = Arc::new(move |ev| {
+        let _ = app_handle.emit("scan_progress", &ev);
+    });
+
+    let report =
+        scanner::run_scan_with_progress(&effective_url, options, cancel_token, Some(on_progress))
+            .await?;
     let _ = state.db.save_scan(&report);
     Ok(report)
 }
 
-#[tauri::command]
-async fn scan_batch(
-    state: State<'_, AppState>,
+async fn execute_batch_scan(
+    db: Option<Arc<Database>>,
     urls: Vec<String>,
     options: Option<ScanOptions>,
+    cancel_token: CancellationToken,
+    on_progress: Option<Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync>>,
 ) -> Result<Vec<BatchScanItem>, String> {
-    let mut results = Vec::new();
+    let targets: Vec<String> = urls
+        .into_iter()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .collect();
+    let total = targets.len();
+    let mut results = Vec::with_capacity(total);
+    let mut completed = 0usize;
 
-    for raw_url in urls {
-        let url = raw_url.trim().to_string();
-        if url.is_empty() {
+    for (index, url) in targets.into_iter().enumerate() {
+        if cancel_token.is_cancelled() {
+            let cancelled_item = BatchScanItem {
+                url,
+                status: "cancelled".to_string(),
+                report: None,
+                error: Some(scanner::SCAN_CANCELLED_ERR.to_string()),
+            };
+            if let Some(cb) = &on_progress {
+                cb(BatchScanProgressEvent {
+                    index,
+                    total,
+                    completed,
+                    item: cancelled_item.clone(),
+                    cancelled: true,
+                });
+            }
+            results.push(cancelled_item);
             continue;
         }
 
-        match scanner::run_scan(&url, options.clone()).await {
+        if let Some(cb) = &on_progress {
+            cb(BatchScanProgressEvent {
+                index,
+                total,
+                completed,
+                item: BatchScanItem {
+                    url: url.clone(),
+                    status: "scanning".to_string(),
+                    report: None,
+                    error: None,
+                },
+                cancelled: false,
+            });
+        }
+
+        match scanner::run_scan_with_progress(&url, options.clone(), cancel_token.clone(), None)
+            .await
+        {
             Ok(report) => {
-                let _ = state.db.save_scan(&report);
-                results.push(BatchScanItem {
+                if let Some(database) = &db {
+                    let _ = database.save_scan(&report);
+                }
+                completed += 1;
+                let item = BatchScanItem {
                     url,
                     status: "completed".to_string(),
                     report: Some(report),
                     error: None,
-                });
+                };
+                if let Some(cb) = &on_progress {
+                    cb(BatchScanProgressEvent {
+                        index,
+                        total,
+                        completed,
+                        item: item.clone(),
+                        cancelled: false,
+                    });
+                }
+                results.push(item);
+            }
+            Err(e) if cancel_token.is_cancelled() || e == scanner::SCAN_CANCELLED_ERR => {
+                let item = BatchScanItem {
+                    url,
+                    status: "cancelled".to_string(),
+                    report: None,
+                    error: Some(scanner::SCAN_CANCELLED_ERR.to_string()),
+                };
+                if let Some(cb) = &on_progress {
+                    cb(BatchScanProgressEvent {
+                        index,
+                        total,
+                        completed,
+                        item: item.clone(),
+                        cancelled: true,
+                    });
+                }
+                results.push(item);
             }
             Err(e) => {
-                results.push(BatchScanItem {
+                completed += 1;
+                let item = BatchScanItem {
                     url,
                     status: "failed".to_string(),
                     report: None,
                     error: Some(e),
-                });
+                };
+                if let Some(cb) = &on_progress {
+                    cb(BatchScanProgressEvent {
+                        index,
+                        total,
+                        completed,
+                        item: item.clone(),
+                        cancelled: false,
+                    });
+                }
+                results.push(item);
             }
         }
     }
 
     Ok(results)
+}
+
+#[tauri::command]
+async fn scan_batch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    urls: Vec<String>,
+    options: Option<ScanOptions>,
+) -> Result<Vec<BatchScanItem>, String> {
+    let (cancel_token, _guard) = register_cancellation_token(&state.cancel_tokens, "batch");
+    let app_handle = app.clone();
+    let on_progress: Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+        let _ = app_handle.emit("batch_scan_progress", &ev);
+    });
+
+    execute_batch_scan(
+        Some(state.db.clone()),
+        urls,
+        options,
+        cancel_token,
+        Some(on_progress),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -595,6 +844,7 @@ pub fn run() {
             app.manage(AppState {
                 db: database.clone(),
                 server_port: port,
+                cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
             });
 
             // Start background monitoring worker using Tauri async runtime
@@ -725,6 +975,7 @@ pub fn run() {
             analyze_paths,
             scan_target,
             scan_batch,
+            cancel_scan,
             scan_ports,
             query_dns,
             get_history,
@@ -751,4 +1002,137 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn test_cancellation_guard_removes_own_token_and_preserves_newer() {
+        let map: CancelTokenMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tok1, guard1) = register_cancellation_token(&map, "single");
+        assert!(!tok1.is_cancelled());
+        assert!(map.lock().unwrap().contains_key("single"));
+
+        // Registering a second token for the same scope cancels the first
+        let (tok2, guard2) = register_cancellation_token(&map, "single");
+        assert!(tok1.is_cancelled());
+        assert!(!tok2.is_cancelled());
+
+        // Dropping the old guard must NOT remove the newer token
+        drop(guard1);
+        assert!(map.lock().unwrap().contains_key("single"));
+
+        // Dropping the active guard removes the scope cleanly
+        drop(guard2);
+        assert!(!map.lock().unwrap().contains_key("single"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_batch_scan_stops_mid_batch_on_cancel() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server_task = tokio::spawn(async move {
+            for _ in 0..64 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 1024];
+                        let _ = socket.read(&mut buf).await;
+                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<html><body></body>";
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    });
+                }
+            }
+        });
+
+        let token = CancellationToken::new();
+        let token_for_cb = token.clone();
+        let events = Arc::new(Mutex::new(Vec::<BatchScanProgressEvent>::new()));
+        let events_clone = events.clone();
+
+        let on_progress: Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+            if ev.index == 0 && ev.item.status == "completed" {
+                token_for_cb.cancel();
+            }
+            events_clone.lock().unwrap().push(ev);
+        });
+
+        let target = format!("http://{}", addr);
+        let urls = vec![target.clone(), target.clone(), target];
+        let results = execute_batch_scan(
+            None,
+            urls,
+            Some(ScanOptions {
+                timeout_seconds: Some(5),
+                enable_port_scan: Some(false),
+                include_subdomains: Some(false),
+                ..Default::default()
+            }),
+            token,
+            Some(on_progress),
+        )
+        .await
+        .unwrap();
+
+        server_task.abort();
+
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].status, "completed");
+        assert_eq!(results[1].status, "cancelled");
+        assert_eq!(results[2].status, "cancelled");
+
+        let recorded = events.lock().unwrap();
+        assert!(recorded
+            .iter()
+            .any(|e| e.index == 0 && e.item.status == "completed"));
+        assert!(recorded.iter().any(|e| e.index == 1 && e.cancelled));
+    }
+
+    #[tokio::test]
+    async fn test_execute_path_analysis_aborts_probes_on_cancel() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Accept connections and stall so probes are in-flight when cancelled
+        let server_task = tokio::spawn(async move {
+            loop {
+                if let Ok((socket, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let _keep_alive = socket;
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                    });
+                }
+            }
+        });
+
+        let token = CancellationToken::new();
+        let token_clone = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            token_clone.cancel();
+        });
+
+        let start = std::time::Instant::now();
+        let res = execute_path_analysis(
+            format!("http://{}", addr),
+            vec![
+                "/.env".to_string(),
+                "/admin".to_string(),
+                "/config.json".to_string(),
+            ],
+            Some(10),
+            Some(2),
+            token,
+            None,
+        )
+        .await;
+
+        server_task.abort();
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err(), scanner::SCAN_CANCELLED_ERR);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
 }

@@ -9,13 +9,19 @@ pub mod ports;
 pub mod rce;
 pub mod subdomains;
 
-use crate::models::{Finding, ScanOptions, ScanReport, Severity};
+use crate::models::{Finding, ScanOptions, ScanProgressEvent, ScanReport, Severity};
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::Client;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
 use url::Url;
+
+pub const SCAN_CANCELLED_ERR: &str = "Scan cancelled by user.";
+pub type ProgressCallback = Arc<dyn Fn(ScanProgressEvent) + Send + Sync>;
 
 fn is_local_or_private(host: &str) -> bool {
     let h = host.to_lowercase();
@@ -43,12 +49,57 @@ pub async fn run_scan(
     target_url: &str,
     options: Option<ScanOptions>,
 ) -> Result<ScanReport, String> {
+    run_scan_with_progress(target_url, options, CancellationToken::new(), None).await
+}
+
+pub async fn run_scan_with_progress(
+    target_url: &str,
+    options: Option<ScanOptions>,
+    cancel_token: CancellationToken,
+    on_progress: Option<ProgressCallback>,
+) -> Result<ScanReport, String> {
+    if cancel_token.is_cancelled() {
+        return Err(SCAN_CANCELLED_ERR.to_string());
+    }
+
     let opts = options.unwrap_or_default();
     let trimmed = target_url.trim();
 
     if trimmed.is_empty() {
         return Err("Target URL cannot be empty.".to_string());
     }
+
+    let total_steps: usize = 5;
+    let completed_steps = Arc::new(AtomicUsize::new(0));
+    let emit_progress = {
+        let on_progress = on_progress.clone();
+        let completed_steps = completed_steps.clone();
+        let target = trimmed.to_string();
+        move |module: &str, status: &str, message: &str, advance: bool| {
+            let done = if advance {
+                completed_steps.fetch_add(1, Ordering::SeqCst) + 1
+            } else {
+                completed_steps.load(Ordering::SeqCst)
+            };
+            if let Some(cb) = &on_progress {
+                cb(ScanProgressEvent {
+                    target_url: target.clone(),
+                    module: module.to_string(),
+                    status: status.to_string(),
+                    completed_steps: done.min(total_steps),
+                    total_steps,
+                    message: message.to_string(),
+                });
+            }
+        }
+    };
+
+    emit_progress(
+        "headers",
+        "running",
+        "Connecting to target and analyzing HTTP headers...",
+        false,
+    );
 
     let had_explicit_scheme = trimmed.starts_with("http://") || trimmed.starts_with("https://");
 
@@ -102,7 +153,10 @@ pub async fn run_scan(
         .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
 
     let mut start_time = Instant::now();
-    let response_result = client.get(parsed_url.as_str()).send().await;
+    let response_result = tokio::select! {
+        _ = cancel_token.cancelled() => return Err(SCAN_CANCELLED_ERR.to_string()),
+        res = client.get(parsed_url.as_str()).send() => res,
+    };
 
     let mut response = match response_result {
         Ok(resp) => resp,
@@ -117,7 +171,11 @@ pub async fn run_scan(
                     is_https = scheme == "https";
                     start_time = Instant::now();
 
-                    client.get(parsed_url.as_str()).send().await.map_err(|e| {
+                    let fallback_res = tokio::select! {
+                        _ = cancel_token.cancelled() => return Err(SCAN_CANCELLED_ERR.to_string()),
+                        res = client.get(parsed_url.as_str()).send() => res,
+                    };
+                    fallback_res.map_err(|e| {
                         format!(
                             "Failed to connect to target {}: {}\n\nTip: For local backend services or REST APIs, ensure the server process is running, listening, and that the port is accessible.",
                             candidate_url, e
@@ -165,13 +223,22 @@ pub async fn run_scan(
 
     let mut body_bytes = Vec::new();
     let max_bytes = 10 * 1024 * 1024;
-    while let Ok(Some(chunk)) = response.chunk().await {
-        if body_bytes.len() + chunk.len() > max_bytes {
-            let remaining = max_bytes.saturating_sub(body_bytes.len());
-            body_bytes.extend_from_slice(&chunk[..remaining]);
-            break;
+    loop {
+        let next_chunk = tokio::select! {
+            _ = cancel_token.cancelled() => return Err(SCAN_CANCELLED_ERR.to_string()),
+            chunk = response.chunk() => chunk,
+        };
+        match next_chunk {
+            Ok(Some(chunk)) => {
+                if body_bytes.len() + chunk.len() > max_bytes {
+                    let remaining = max_bytes.saturating_sub(body_bytes.len());
+                    body_bytes.extend_from_slice(&chunk[..remaining]);
+                    break;
+                }
+                body_bytes.extend_from_slice(&chunk);
+            }
+            _ => break,
         }
-        body_bytes.extend_from_slice(&chunk);
     }
     let capped_bytes = &body_bytes[..body_bytes.len().min(5 * 1024 * 1024)];
     let html_body = String::from_utf8_lossy(capped_bytes).to_string();
@@ -241,6 +308,24 @@ pub async fn run_scan(
     let cookie_findings = cookies::analyze_cookies(&resp_headers, is_https);
     all_findings.extend(cookie_findings);
 
+    emit_progress(
+        "headers",
+        "completed",
+        "HTTP headers and cookie posture analyzed",
+        true,
+    );
+
+    if cancel_token.is_cancelled() {
+        return Err(SCAN_CANCELLED_ERR.to_string());
+    }
+
+    emit_progress(
+        "heuristics",
+        "running",
+        "Running SCA dependency CVE and secret leak heuristics...",
+        false,
+    );
+
     // Shared single-pass HTML DOM parsing in dedicated scope so scraper::Html (!Send)
     // is immediately freed before downstream recon .await points
     {
@@ -253,6 +338,17 @@ pub async fn run_scan(
         // Leaks, Insecure Forms, Secrets
         let leak_findings = leaks::analyze_leaks(&document, &html_body, is_https);
         all_findings.extend(leak_findings);
+    }
+
+    emit_progress(
+        "heuristics",
+        "completed",
+        "SCA CVE heuristics and DOM analysis complete",
+        true,
+    );
+
+    if cancel_token.is_cancelled() {
+        return Err(SCAN_CANCELLED_ERR.to_string());
     }
 
     // 5. Extended Recon Modules (Subdomains, DNS & Email Security, Endpoint Hunter, Port Scanner)
@@ -268,8 +364,27 @@ pub async fn run_scan(
 
     let dns_fut = async {
         if !domain.is_empty() && !is_private {
-            dns::audit_dns_and_email_security(&client, &domain).await
+            emit_progress(
+                "dns",
+                "running",
+                "Auditing DNS & DoH anti-spoof posture...",
+                false,
+            );
+            let res = dns::audit_dns_and_email_security(&client, &domain).await;
+            emit_progress(
+                "dns",
+                "completed",
+                "DNS & DoH anti-spoof audit complete",
+                true,
+            );
+            res
         } else {
+            emit_progress(
+                "dns",
+                "skipped",
+                "DNS audit skipped for local/private target",
+                true,
+            );
             (Default::default(), Vec::new())
         }
     };
@@ -278,8 +393,17 @@ pub async fn run_scan(
         .wordlist_config
         .as_ref()
         .map(|wc| wc.custom_paths.as_slice());
-    let endpoints_fut =
-        async { endpoints::audit_endpoints(&client, &parsed_url, custom_paths_slice).await };
+    let endpoints_fut = async {
+        emit_progress(
+            "endpoints",
+            "running",
+            "Probing sensitive endpoints and RCE surfaces...",
+            false,
+        );
+        let res = endpoints::audit_endpoints(&client, &parsed_url, custom_paths_slice).await;
+        emit_progress("endpoints", "completed", "Endpoint probing complete", true);
+        res
+    };
 
     let port_scan_enabled = opts.enable_port_scan.unwrap_or(true);
     let port_profile = opts
@@ -291,14 +415,18 @@ pub async fn run_scan(
 
     let ports_fut = async {
         if port_scan_enabled && !domain.is_empty() {
-            ports::audit_ports(
+            emit_progress("ports", "running", "Discovering open TCP ports...", false);
+            let res = ports::audit_ports(
                 &domain,
                 &port_profile,
                 custom_ports_str.as_deref(),
                 port_timeout,
             )
-            .await
+            .await;
+            emit_progress("ports", "completed", "Port discovery complete", true);
+            res
         } else {
+            emit_progress("ports", "skipped", "Port discovery disabled", true);
             (Default::default(), Vec::new())
         }
     };
@@ -306,14 +434,19 @@ pub async fn run_scan(
     let rce_fut =
         async { rce::audit_rce_risks(&client, &parsed_url, &resp_headers, &detected_tech).await };
 
-    // Run async recon concurrently
+    // Run async recon concurrently, aborting immediately if cancelled
     let (
         subdomains_list,
         (dns_report, dns_findings),
         (endpoint_report, endpoint_findings),
         (port_report, port_findings),
         rce_findings,
-    ) = tokio::join!(subdomains_fut, dns_fut, endpoints_fut, ports_fut, rce_fut);
+    ) = tokio::select! {
+        _ = cancel_token.cancelled() => return Err(SCAN_CANCELLED_ERR.to_string()),
+        res = async {
+            tokio::join!(subdomains_fut, dns_fut, endpoints_fut, ports_fut, rce_fut)
+        } => res,
+    };
 
     all_findings.extend(dns_findings);
     all_findings.extend(endpoint_findings);
@@ -437,5 +570,114 @@ mod tests {
         let ids: Vec<String> = findings.into_iter().map(|f| f.id).collect();
         assert!(ids.contains(&"rce-cve-2021-41773-apache".to_string()));
         assert!(ids.contains(&"rce-php-8-1-0-dev-backdoor".to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_pre_cancelled_returns_cancelled_error() {
+        let token = CancellationToken::new();
+        token.cancel();
+
+        let res = run_scan_with_progress("http://127.0.0.1:9", None, token, None).await;
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err(), SCAN_CANCELLED_ERR);
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_cancels_in_flight_http_request() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Accept connection and stall indefinitely without responding
+        let server_task = tokio::spawn(async move {
+            if let Ok((_socket, _)) = listener.accept().await {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+
+        let token = CancellationToken::new();
+        let token_clone = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            token_clone.cancel();
+        });
+
+        let start = Instant::now();
+        let res = run_scan_with_progress(
+            &format!("http://{}", addr),
+            Some(ScanOptions {
+                timeout_seconds: Some(15),
+                enable_port_scan: Some(false),
+                include_subdomains: Some(false),
+                ..Default::default()
+            }),
+            token,
+            None,
+        )
+        .await;
+
+        server_task.abort();
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err(), SCAN_CANCELLED_ERR);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_emits_module_progress_events() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server_task = tokio::spawn(async move {
+            for _ in 0..32 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 1024];
+                        let _ = socket.read(&mut buf).await;
+                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<html><body></body>";
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    });
+                }
+            }
+        });
+
+        let events = Arc::new(std::sync::Mutex::new(Vec::<ScanProgressEvent>::new()));
+        let events_clone = events.clone();
+        let cb: ProgressCallback = Arc::new(move |ev| {
+            events_clone.lock().unwrap().push(ev);
+        });
+
+        let res = run_scan_with_progress(
+            &format!("http://{}", addr),
+            Some(ScanOptions {
+                timeout_seconds: Some(5),
+                enable_port_scan: Some(false),
+                include_subdomains: Some(false),
+                ..Default::default()
+            }),
+            CancellationToken::new(),
+            Some(cb),
+        )
+        .await;
+
+        server_task.abort();
+        assert!(res.is_ok(), "Expected scan to succeed: {:?}", res.err());
+
+        let recorded = events.lock().unwrap();
+        assert!(recorded
+            .iter()
+            .any(|e| e.module == "headers" && e.status == "running"));
+        assert!(recorded
+            .iter()
+            .any(|e| e.module == "headers" && e.status == "completed"));
+        assert!(recorded
+            .iter()
+            .any(|e| e.module == "heuristics" && e.status == "completed"));
+        assert!(recorded
+            .iter()
+            .any(|e| e.module == "ports" && e.status == "skipped"));
+        assert!(recorded
+            .iter()
+            .any(|e| e.module == "dns" && e.status == "skipped"));
     }
 }
