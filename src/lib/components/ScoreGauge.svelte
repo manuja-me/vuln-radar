@@ -1,19 +1,10 @@
 <script lang="ts">
-  let { score = 100 }: { score: number } = $props();
+  import { gradeForScore } from "$lib/types";
 
-  const grade = $derived(
-    score >= 95
-      ? "A+"
-      : score >= 85
-        ? "A"
-        : score >= 75
-          ? "B"
-          : score >= 60
-            ? "C"
-            : score >= 40
-              ? "D"
-              : "F"
-  );
+  let { score = 100, grade: providedGrade = null }: { score: number; grade?: string | null } =
+    $props();
+
+  const grade = $derived(providedGrade || gradeForScore(score));
 
   const colorConfig = $derived(
     score >= 85

@@ -15,6 +15,7 @@
     Sparkles,
     Copy,
     Check,
+    ExternalLink,
     EyeOff,
     Globe,
     Server,
@@ -36,7 +37,8 @@
   } = $props();
 
   let expanded = $state(false);
-  let copiedCurl = $state(false);
+  let copiedRepro = $state(false);
+  let copiedEvidence = $state(false);
   let copiedRemediationText = $state(false);
   let copiedAiPrompt = $state(false);
 
@@ -102,18 +104,39 @@
     return raw.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   });
 
-  const pocCurl = $derived(`curl -i -s -k -X GET "${sanitizedTargetUrl}"`);
+  const reproCommand = $derived.by(() => {
+    if (finding.repro_command?.trim()) {
+      return finding.repro_command.trim();
+    }
+    return `curl -i -s -k -X GET "${sanitizedTargetUrl}"`;
+  });
+
+  const validReferences = $derived(
+    (finding.references || []).filter(
+      (ref) => ref.startsWith("https://") || ref.startsWith("http://")
+    )
+  );
 
   function toggle() {
     expanded = !expanded;
   }
 
-  async function copyPocCurl(e: MouseEvent) {
+  async function copyRepro(e: MouseEvent) {
     e.stopPropagation();
     try {
-      await navigator.clipboard.writeText(pocCurl);
-      copiedCurl = true;
-      setTimeout(() => (copiedCurl = false), 2000);
+      await navigator.clipboard.writeText(reproCommand);
+      copiedRepro = true;
+      setTimeout(() => (copiedRepro = false), 2000);
+    } catch {}
+  }
+
+  async function copyEvidence(e: MouseEvent) {
+    e.stopPropagation();
+    if (!finding.evidence) return;
+    try {
+      await navigator.clipboard.writeText(finding.evidence);
+      copiedEvidence = true;
+      setTimeout(() => (copiedEvidence = false), 2000);
     } catch {}
   }
 
@@ -142,14 +165,6 @@
     medium: "border-l-primary",
     low: "border-l-secondary",
     info: "border-l-outline",
-  };
-
-  const cvssScores: Record<string, string> = {
-    critical: "CVSS 9.8",
-    high: "CVSS 7.5",
-    medium: "CVSS 5.3",
-    low: "CVSS 3.7",
-    info: "INFO 0.0",
   };
 </script>
 
@@ -205,9 +220,11 @@
     </div>
 
     <div class="flex items-center gap-3 font-mono text-xs flex-shrink-0">
-      <span class="font-bold text-primary text-xs">
-        {cvssScores[finding.severity] || "CVSS 5.0"}
-      </span>
+      {#if finding.cvss_score != null}
+        <span class="font-bold text-primary text-xs">
+          CVSS {finding.cvss_score.toFixed(1)}
+        </span>
+      {/if}
       <span
         class="text-[10px] text-on-surface-variant font-semibold hidden md:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider"
       >
@@ -347,15 +364,15 @@
             <span class="uppercase tracking-wider font-bold">Proof of Concept Probe</span>
             <button
               type="button"
-              onclick={copyPocCurl}
+              onclick={copyRepro}
               class="text-secondary hover:underline flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase cursor-pointer"
             >
-              {#if copiedCurl}
+              {#if copiedRepro}
                 <Check class="w-3 h-3 text-tertiary" />
                 <span>COPIED REPRO</span>
               {:else}
                 <Copy class="w-3 h-3" />
-                <span>COPY REPRO cURL</span>
+                <span>COPY REPRO</span>
               {/if}
             </button>
           </div>
@@ -365,13 +382,30 @@
           >
             <span class="text-outline"># Diagnostic Security Assessment</span>
             <div class="text-on-surface mt-1 break-all">
-              {pocCurl}
+              {reproCommand}
             </div>
           </div>
 
-          <span class="text-[10px] font-mono text-outline uppercase tracking-wider font-bold mt-1">
-            Server Response Evidence
-          </span>
+          <div class="flex items-center justify-between text-[11px] font-mono text-outline mt-1">
+            <span class="text-[10px] uppercase tracking-wider font-bold">
+              Server Response Evidence
+            </span>
+            {#if finding.evidence}
+              <button
+                type="button"
+                onclick={copyEvidence}
+                class="text-secondary hover:underline flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase cursor-pointer"
+              >
+                {#if copiedEvidence}
+                  <Check class="w-3 h-3 text-tertiary" />
+                  <span>COPIED EVIDENCE</span>
+                {:else}
+                  <Copy class="w-3 h-3" />
+                  <span>COPY EVIDENCE</span>
+                {/if}
+              </button>
+            {/if}
+          </div>
           <div
             class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-error overflow-x-auto leading-relaxed select-text max-h-48"
           >
@@ -384,6 +418,27 @@
               </span>
             {/if}
           </div>
+
+          {#if validReferences.length > 0}
+            <div class="flex flex-col gap-1.5 mt-1">
+              <span class="text-[10px] font-mono text-outline uppercase tracking-wider font-bold">
+                References
+              </span>
+              <div class="flex flex-col gap-1">
+                {#each validReferences as ref}
+                  <a
+                    href={ref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1.5 text-[11px] font-mono text-secondary hover:underline break-all"
+                  >
+                    <ExternalLink class="w-3 h-3 flex-shrink-0" />
+                    <span>{ref}</span>
+                  </a>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
 
         <!-- Right Column: Remediation Blueprint & Configuration Patch -->

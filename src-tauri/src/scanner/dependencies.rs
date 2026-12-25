@@ -12,6 +12,7 @@ struct CompiledLibRule {
         patch: u32,
     ) -> Option<(
         &'static str,
+        f32,
         Severity,
         &'static str,
         &'static str,
@@ -43,6 +44,7 @@ static COMPILED_RULES: [CompiledLibRule; 5] = [
             {
                 Some((
                     "CVE-2020-11022 / CVE-2020-11023",
+                    6.1,
                     Severity::High,
                     "Passing HTML from untrusted sources to jQuery's DOM manipulation methods (e.g. $.htmlPrefilter) leads to Cross-Site Scripting (XSS).",
                     "Upgrade jQuery to version 3.5.0 or later (currently 3.7.1+ recommended).",
@@ -51,6 +53,7 @@ static COMPILED_RULES: [CompiledLibRule; 5] = [
             } else if major < 3 {
                 Some((
                     "CVE-2015-9251",
+                    6.1,
                     Severity::Medium,
                     "3rd-party CORS requests may execute unintended scripts.",
                     "Upgrade jQuery to version 3.5.0+",
@@ -68,6 +71,7 @@ static COMPILED_RULES: [CompiledLibRule; 5] = [
             if major == 1 {
                 Some((
                     "CVE-2020-7674 / EOL",
+                    6.1,
                     Severity::High,
                     "AngularJS 1.x reached End-of-Life (EOL) and contains multiple unpatched client-side template injection and XSS vulnerabilities.",
                     "Migrate to modern Angular (v18+) or a supported framework (React, Vue, Svelte).",
@@ -85,6 +89,7 @@ static COMPILED_RULES: [CompiledLibRule; 5] = [
             if major < 4 || (major == 4 && (minor < 3 || (minor == 3 && patch < 1))) {
                 Some((
                     "CVE-2019-8331 / CVE-2018-14041",
+                    6.1,
                     Severity::Medium,
                     "Cross-Site Scripting (XSS) in Bootstrap tooltip, popover, and scrollspy components via data-template / data-container attributes.",
                     "Upgrade Bootstrap to 4.3.1 or Bootstrap 5.3+.",
@@ -102,6 +107,7 @@ static COMPILED_RULES: [CompiledLibRule; 5] = [
             if major < 4 || (major == 4 && (minor < 17 || (minor == 17 && patch < 21))) {
                 Some((
                     "CVE-2021-23337 / CVE-2020-8203",
+                    7.2,
                     Severity::High,
                     "Prototype pollution and command injection vulnerabilities via template / zipObjectDeep methods.",
                     "Upgrade Lodash to version 4.17.21 or later.",
@@ -119,6 +125,7 @@ static COMPILED_RULES: [CompiledLibRule; 5] = [
             if major < 2 || (major == 2 && (minor < 29 || (minor == 29 && patch < 4))) {
                 Some((
                     "CVE-2022-31129 / CVE-2022-24785",
+                    7.5,
                     Severity::High,
                     "Path traversal and Regular Expression Denial of Service (ReDoS) when parsing crafted user date inputs.",
                     "Upgrade Moment.js to version 2.29.4 or migrate to Luxon / date-fns.",
@@ -172,7 +179,7 @@ pub fn analyze_dependencies(document: &Html, detected_tech: &mut Vec<String>) ->
                     }
 
                     if let Some((major, minor, patch)) = parse_semver(version_str) {
-                        if let Some((cve, severity, impact, remediation, ref_url)) =
+                        if let Some((cve, cvss, severity, impact, remediation, ref_url)) =
                             (rule.vulnerable_check)(major, minor, patch)
                         {
                             findings.push(
@@ -188,6 +195,7 @@ pub fn analyze_dependencies(document: &Html, detected_tech: &mut Vec<String>) ->
                                 )
                                 .with_evidence(format!("Script source: {}", src))
                                 .with_cve(cve)
+                                .with_cvss(cvss)
                                 .with_refs(&[ref_url]),
                             );
                         }
@@ -198,4 +206,13 @@ pub fn analyze_dependencies(document: &Html, detected_tech: &mut Vec<String>) ->
     }
 
     findings
+}
+
+pub fn attach_repro_commands(findings: &mut [Finding], target_url: &str) {
+    let cmd = format!("curl -s -k -L {}", crate::scanner::shell_quote(target_url));
+    for finding in findings {
+        if finding.repro_command.is_none() {
+            finding.repro_command = Some(cmd.clone());
+        }
+    }
 }

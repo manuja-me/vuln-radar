@@ -1,7 +1,8 @@
 <script lang="ts">
   import {
     CATEGORY_OPTIONS,
-    SEVERITY_DEDUCTIONS,
+    getSeverityDeductions,
+    gradeForScore,
     TRIAGE_STATUS_LABELS,
     isSuppressedStatus,
     type Category,
@@ -147,14 +148,25 @@
   const postureScore = $derived(report ? report.security_score : null);
 
   const scoreGrade = $derived.by(() => {
-    if (postureScore === null) return "";
-    if (postureScore >= 95) return "A+";
-    if (postureScore >= 90) return "A";
-    if (postureScore >= 80) return "B+";
-    if (postureScore >= 70) return "B";
-    if (postureScore >= 60) return "C";
-    if (postureScore >= 50) return "D";
-    return "F";
+    if (!report) return "";
+    return report.security_grade || gradeForScore(report.security_score);
+  });
+
+  const severityDeductions = $derived(getSeverityDeductions(report));
+
+  const targetProtocol = $derived.by(() => {
+    const trimmed = targetUrl.trim().toLowerCase();
+    if (trimmed.startsWith("http://")) return "HTTP";
+    if (trimmed.startsWith("https://")) return "HTTPS";
+    if (
+      trimmed.startsWith("localhost") ||
+      trimmed.startsWith("127.0.0.1") ||
+      trimmed.startsWith("0.0.0.0") ||
+      trimmed.startsWith("[::1]")
+    ) {
+      return "HTTP";
+    }
+    return "HTTPS";
   });
 
   // Active (unsuppressed) counts match score deductions
@@ -198,9 +210,12 @@
         class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-control-border focus-within:border-outline focus-ring-within transition-colors"
       >
         <span
-          class="px-2 py-0.5 rounded font-mono text-[10px] bg-tertiary/10 text-tertiary tracking-wider font-bold mr-2.5"
+          class="px-2 py-0.5 rounded font-mono text-[10px] tracking-wider font-bold mr-2.5 {targetProtocol ===
+          'HTTP'
+            ? 'bg-primary/15 text-primary'
+            : 'bg-tertiary/10 text-tertiary'}"
         >
-          HTTPS
+          {targetProtocol}
         </span>
         <FormField
           label="Target URL or IP address"
@@ -265,18 +280,23 @@
         >
           {#if onOpenExecutiveReport}
             <IconButton
-              label="Open executive audit report (PDF)"
-              title="Executive Audit Report (PDF)"
-              onclick={onOpenExecutiveReport}
-              class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded transition-colors cursor-pointer"
+              label="Executive Audit Report (PDF)"
+              disabled={!report}
+              onclick={() => {
+                if (report) onOpenExecutiveReport();
+              }}
+              class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-on-surface-variant"
+              title={report
+                ? "Executive Audit Report (PDF)"
+                : "Run an audit to open Executive Report (PDF)"}
             >
               <FileDown class="w-3.5 h-3.5" />
             </IconButton>
           {/if}
           {#if onOpenExport}
             <IconButton
-              label="Export raw JSON findings"
-              title="Raw JSON Findings Export"
+              label="Export Report (Markdown, SARIF, JSON, CSV, cURL)"
+              title="Export Report (Markdown, SARIF, JSON, CSV, cURL)"
               onclick={onOpenExport}
               class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded transition-colors cursor-pointer"
             >
@@ -644,11 +664,11 @@
         <div class="flex items-center justify-between w-full font-label-sm text-outline">
           <span class="font-semibold tracking-wider text-[11px]">CRITICAL</span>
           <span
-            class="font-code-inline text-[11px] {criticalCount > 0
+            class="font-code-inline text-[11px] {severityDeductions.critical > 0
               ? 'text-error'
               : 'text-tertiary'}"
           >
-            {criticalCount > 0 ? `-${criticalCount * SEVERITY_DEDUCTIONS.critical} PTS` : "0 PTS"}
+            {severityDeductions.critical > 0 ? `-${severityDeductions.critical} PTS` : "0 PTS"}
           </span>
         </div>
         <div class="my-3">
@@ -688,7 +708,7 @@
         <div class="flex items-center justify-between w-full font-label-sm text-primary-container">
           <span class="font-semibold tracking-wider text-[11px]">HIGH</span>
           <span class="font-code-inline text-[11px] font-medium">
-            {highCount > 0 ? `-${highCount * SEVERITY_DEDUCTIONS.high} PTS` : "0 PTS"}
+            {severityDeductions.high > 0 ? `-${severityDeductions.high} PTS` : "0 PTS"}
           </span>
         </div>
         <div class="my-3">
@@ -720,7 +740,7 @@
         <div class="flex items-center justify-between w-full font-label-sm text-primary">
           <span class="font-semibold tracking-wider text-[11px]">MEDIUM</span>
           <span class="font-code-inline text-[11px] font-medium">
-            {medCount > 0 ? `-${medCount * SEVERITY_DEDUCTIONS.medium} PTS` : "0 PTS"}
+            {severityDeductions.medium > 0 ? `-${severityDeductions.medium} PTS` : "0 PTS"}
           </span>
         </div>
         <div class="my-3">
@@ -747,7 +767,7 @@
         <div class="flex items-center justify-between w-full font-label-sm text-secondary">
           <span class="font-semibold tracking-wider text-[11px]">LOW</span>
           <span class="font-code-inline text-[11px] font-medium">
-            {lowCount > 0 ? `-${lowCount * SEVERITY_DEDUCTIONS.low} PTS` : "0 PTS"}
+            {severityDeductions.low > 0 ? `-${severityDeductions.low} PTS` : "0 PTS"}
           </span>
         </div>
         <div class="my-3">
@@ -773,7 +793,7 @@
         <div class="flex items-center justify-between w-full font-label-sm text-outline">
           <span class="font-semibold tracking-wider text-[11px]">INFO</span>
           <span class="font-code-inline text-[11px]">
-            {infoCount > 0 ? `-${infoCount * SEVERITY_DEDUCTIONS.info} PTS` : "0 PTS"}
+            {severityDeductions.info > 0 ? `-${severityDeductions.info} PTS` : "0 PTS"}
           </span>
         </div>
         <div class="my-3">

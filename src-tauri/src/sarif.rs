@@ -502,6 +502,8 @@ mod tests {
             status_code: 200,
             response_time_ms: 120,
             security_score: 75,
+            security_grade: "B".to_string(),
+            severity_deductions: None,
             total_findings: findings.len(),
             suppressed_count: 0,
             critical_count: findings

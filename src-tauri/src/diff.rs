@@ -531,6 +531,8 @@ mod tests {
             status_code: 200,
             response_time_ms: 120,
             security_score: score,
+            security_grade: crate::models::grade_for_score(score).to_string(),
+            severity_deductions: None,
             total_findings: findings.len(),
             critical_count,
             high_count,
