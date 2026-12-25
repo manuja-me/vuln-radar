@@ -12,9 +12,13 @@ use models::{
     BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanOptions, ScanReport,
     ScanSummary, WordlistRecord,
 };
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{Emitter, Manager, State};
+
+const DEFAULT_BATCH_SCAN_CONCURRENCY: usize = 4;
+const DEFAULT_WATCHDOG_SCAN_CONCURRENCY: usize = 4;
 
 pub struct AppState {
     pub db: Arc<Database>,
@@ -138,42 +142,185 @@ async fn scan_target(
     Ok(report)
 }
 
+async fn execute_batch_scans<F, Fut>(
+    db: Arc<Database>,
+    urls: Vec<String>,
+    options: Option<ScanOptions>,
+    max_concurrency: usize,
+    scan_fn: F,
+) -> Vec<BatchScanItem>
+where
+    F: Fn(String, Option<ScanOptions>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<ScanReport, String>> + Send + 'static,
+{
+    let targets: Vec<(usize, String)> = urls
+        .into_iter()
+        .map(|raw_url| raw_url.trim().to_string())
+        .filter(|url| !url.is_empty())
+        .enumerate()
+        .collect();
+
+    if targets.is_empty() {
+        return Vec::new();
+    }
+
+    let total_targets = targets.len();
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(max_concurrency.max(1)));
+    let scan_fn = Arc::new(scan_fn);
+    let mut join_set = tokio::task::JoinSet::new();
+
+    for (idx, url) in targets {
+        let sem = semaphore.clone();
+        let db_clone = db.clone();
+        let opts_clone = options.clone();
+        let scan_fn_clone = scan_fn.clone();
+
+        join_set.spawn(async move {
+            let scan_result = {
+                let _permit = match sem.acquire_owned().await {
+                    Ok(permit) => permit,
+                    Err(e) => {
+                        return (
+                            idx,
+                            BatchScanItem {
+                                url,
+                                status: "failed".to_string(),
+                                report: None,
+                                error: Some(format!("Scan concurrency limiter closed: {}", e)),
+                            },
+                        );
+                    }
+                };
+                scan_fn_clone(url.clone(), opts_clone).await
+            };
+
+            let item = match scan_result {
+                Ok(report) => {
+                    let _ = db_clone.save_scan(&report);
+                    BatchScanItem {
+                        url,
+                        status: "completed".to_string(),
+                        report: Some(report),
+                        error: None,
+                    }
+                }
+                Err(e) => BatchScanItem {
+                    url,
+                    status: "failed".to_string(),
+                    report: None,
+                    error: Some(e),
+                },
+            };
+
+            (idx, item)
+        });
+    }
+
+    let mut indexed_results = Vec::with_capacity(total_targets);
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok(entry) = joined {
+            indexed_results.push(entry);
+        }
+    }
+
+    indexed_results.sort_by_key(|(idx, _)| *idx);
+    indexed_results.into_iter().map(|(_, item)| item).collect()
+}
+
+async fn run_watchdog_cycle<F, Fut, E>(
+    db: Arc<Database>,
+    due_targets: Vec<MonitorTarget>,
+    max_concurrency: usize,
+    scan_fn: F,
+    emit_alert: E,
+) where
+    F: Fn(String) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<ScanReport, String>> + Send + 'static,
+    E: Fn(&str, &serde_json::Value) + Send + Sync + 'static,
+{
+    if due_targets.is_empty() {
+        return;
+    }
+
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(max_concurrency.max(1)));
+    let scan_fn = Arc::new(scan_fn);
+    let emit_alert = Arc::new(emit_alert);
+    let mut join_set = tokio::task::JoinSet::new();
+
+    for target in due_targets {
+        let sem = semaphore.clone();
+        let db_clone = db.clone();
+        let scan_fn_clone = scan_fn.clone();
+        let emit_alert_clone = emit_alert.clone();
+
+        join_set.spawn(async move {
+            let scan_result = {
+                let _permit = match sem.acquire_owned().await {
+                    Ok(permit) => permit,
+                    Err(_) => return,
+                };
+                scan_fn_clone(target.target_url.clone()).await
+            };
+
+            match scan_result {
+                Ok(report) => {
+                    let _ = db_clone.save_scan(&report);
+                    let completed_at = Utc::now();
+                    let next_scan =
+                        completed_at + ChronoDuration::hours(target.interval_hours as i64);
+                    let _ = db_clone.update_monitor_scan(
+                        &target.id,
+                        &completed_at.to_rfc3339(),
+                        &next_scan.to_rfc3339(),
+                        report.security_score,
+                    );
+
+                    // If previous score was known and score decreased or critical issues found, emit alert
+                    let previous_score = target.last_score.unwrap_or(report.security_score);
+                    if report.security_score < previous_score || report.critical_count > 0 {
+                        let alert_payload = serde_json::json!({
+                            "target_url": target.target_url,
+                            "new_score": report.security_score,
+                            "previous_score": previous_score,
+                            "critical_count": report.critical_count,
+                        });
+                        emit_alert_clone("monitor_alert", &alert_payload);
+                        emit_alert_clone("watchdog_alert", &alert_payload);
+                        emit_alert_clone("watchdog-alert", &alert_payload);
+                    }
+                }
+                Err(_) => {
+                    let completed_at = Utc::now();
+                    let next_scan =
+                        completed_at + ChronoDuration::hours(target.interval_hours as i64);
+                    let _ = db_clone.update_monitor_scan(
+                        &target.id,
+                        &completed_at.to_rfc3339(),
+                        &next_scan.to_rfc3339(),
+                        target.last_score.unwrap_or(0),
+                    );
+                }
+            }
+        });
+    }
+
+    while join_set.join_next().await.is_some() {}
+}
+
 #[tauri::command]
 async fn scan_batch(
     state: State<'_, AppState>,
     urls: Vec<String>,
     options: Option<ScanOptions>,
 ) -> Result<Vec<BatchScanItem>, String> {
-    let mut results = Vec::new();
-
-    for raw_url in urls {
-        let url = raw_url.trim().to_string();
-        if url.is_empty() {
-            continue;
-        }
-
-        match scanner::run_scan(&url, options.clone()).await {
-            Ok(report) => {
-                let _ = state.db.save_scan(&report);
-                results.push(BatchScanItem {
-                    url,
-                    status: "completed".to_string(),
-                    report: Some(report),
-                    error: None,
-                });
-            }
-            Err(e) => {
-                results.push(BatchScanItem {
-                    url,
-                    status: "failed".to_string(),
-                    report: None,
-                    error: Some(e),
-                });
-            }
-        }
-    }
-
-    Ok(results)
+    Ok(execute_batch_scans(
+        state.db.clone(),
+        urls,
+        options,
+        DEFAULT_BATCH_SCAN_CONCURRENCY,
+        |url, opts| async move { scanner::run_scan(&url, opts).await },
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -540,42 +687,9 @@ fn export_report_markdown(report: ScanReport) -> String {
     md
 }
 
-#[tauri::command]
-async fn minimize_window(window: tauri::Window) -> Result<(), String> {
-    window.minimize().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn toggle_maximize_window(window: tauri::Window) -> Result<bool, String> {
-    let is_max = window.is_maximized().map_err(|e| e.to_string())?;
-    if is_max {
-        window.unmaximize().map_err(|e| e.to_string())?;
-        Ok(false)
-    } else {
-        window.maximize().map_err(|e| e.to_string())?;
-        Ok(true)
-    }
-}
-
-#[tauri::command]
-async fn close_window(window: tauri::Window) -> Result<(), String> {
-    window.close().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn hide_to_tray(window: tauri::Window) -> Result<(), String> {
-    window.hide().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn is_window_maximized(window: tauri::Window) -> Result<bool, String> {
-    window.is_maximized().map_err(|e| e.to_string())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
@@ -607,48 +721,17 @@ pub fn run() {
                     let now_iso = now.to_rfc3339();
 
                     if let Ok(due_targets) = bg_db.get_due_monitors(&now_iso) {
-                        for target in due_targets {
-                            match scanner::run_scan(&target.target_url, None).await {
-                                Ok(report) => {
-                                    let _ = bg_db.save_scan(&report);
-                                    let next_scan = Utc::now()
-                                        + ChronoDuration::hours(target.interval_hours as i64);
-                                    let _ = bg_db.update_monitor_scan(
-                                        &target.id,
-                                        &Utc::now().to_rfc3339(),
-                                        &next_scan.to_rfc3339(),
-                                        report.security_score,
-                                    );
-
-                                    // If previous score was known and score decreased or critical issues found, emit alert
-                                    let previous_score =
-                                        target.last_score.unwrap_or(report.security_score);
-                                    if report.security_score < previous_score
-                                        || report.critical_count > 0
-                                    {
-                                        let alert_payload = serde_json::json!({
-                                            "target_url": target.target_url,
-                                            "new_score": report.security_score,
-                                            "previous_score": previous_score,
-                                            "critical_count": report.critical_count,
-                                        });
-                                        let _ = app_handle.emit("monitor_alert", &alert_payload);
-                                        let _ = app_handle.emit("watchdog_alert", &alert_payload);
-                                        let _ = app_handle.emit("watchdog-alert", &alert_payload);
-                                    }
-                                }
-                                Err(_) => {
-                                    let next_scan = Utc::now()
-                                        + ChronoDuration::hours(target.interval_hours as i64);
-                                    let _ = bg_db.update_monitor_scan(
-                                        &target.id,
-                                        &Utc::now().to_rfc3339(),
-                                        &next_scan.to_rfc3339(),
-                                        target.last_score.unwrap_or(0),
-                                    );
-                                }
-                            }
-                        }
+                        let handle = app_handle.clone();
+                        run_watchdog_cycle(
+                            bg_db.clone(),
+                            due_targets,
+                            DEFAULT_WATCHDOG_SCAN_CONCURRENCY,
+                            |url| async move { scanner::run_scan(&url, None).await },
+                            move |event, payload| {
+                                let _ = handle.emit(event, payload);
+                            },
+                        )
+                        .await;
                     }
                 }
             });
@@ -742,13 +825,371 @@ pub fn run() {
             generate_dynamic_wordlist,
             export_wordlist_file,
             get_server_port,
-            get_signature_matrix,
-            minimize_window,
-            toggle_maximize_window,
-            close_window,
-            hide_to_tray,
-            is_window_maximized
+            get_signature_matrix
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    struct TempDb {
+        path: PathBuf,
+        db: Arc<Database>,
+    }
+
+    impl TempDb {
+        fn new(label: &str) -> Self {
+            static DB_COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let seq = DB_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "vuln_radar_{}_{}_{}.db",
+                label,
+                std::process::id(),
+                seq
+            ));
+            let _ = std::fs::remove_file(&path);
+            let db = Arc::new(Database::new(path.clone()).expect("failed to create temp db"));
+            Self { path, db }
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+            let _ = std::fs::remove_file(format!("{}-wal", self.path.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", self.path.display()));
+        }
+    }
+
+    fn mock_report(id: &str, target_url: &str, score: u32, critical_count: usize) -> ScanReport {
+        ScanReport {
+            id: id.to_string(),
+            target_url: target_url.to_string(),
+            scanned_at: Utc::now().to_rfc3339(),
+            status_code: 200,
+            response_time_ms: 25,
+            security_score: score,
+            security_grade: models::grade_for_score(score).to_string(),
+            severity_deductions: None,
+            total_findings: critical_count,
+            critical_count,
+            high_count: 0,
+            medium_count: 0,
+            low_count: 0,
+            info_count: 0,
+            findings: Vec::new(),
+            server_info: None,
+            technologies_detected: Vec::new(),
+            response_headers: Vec::new(),
+            subdomains: Vec::new(),
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_scan_batch_runs_concurrently_and_bounds_concurrency() {
+        let temp_db = TempDb::new("batch_concurrency");
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_observed = Arc::new(AtomicUsize::new(0));
+
+        // 4 targets each delayed by 200ms should complete close to 200ms (not ~800ms sequential)
+        let urls = vec![
+            "https://t1.example.test".to_string(),
+            "https://t2.example.test".to_string(),
+            "https://t3.example.test".to_string(),
+            "https://t4.example.test".to_string(),
+        ];
+
+        let active_c = active.clone();
+        let max_c = max_observed.clone();
+        let start = Instant::now();
+        let results = execute_batch_scans(
+            temp_db.db.clone(),
+            urls,
+            None,
+            DEFAULT_BATCH_SCAN_CONCURRENCY,
+            move |url, _opts| {
+                let active_inner = active_c.clone();
+                let max_inner = max_c.clone();
+                async move {
+                    let current = active_inner.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_inner.fetch_max(current, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    active_inner.fetch_sub(1, Ordering::SeqCst);
+                    Ok(mock_report(&format!("scan_{}", url), &url, 92, 0))
+                }
+            },
+        )
+        .await;
+        let elapsed = start.elapsed();
+
+        assert_eq!(results.len(), 4);
+        assert!(
+            elapsed < Duration::from_millis(550),
+            "Expected 4 concurrent 200ms scans to finish well under sequential 800ms, took {:?}",
+            elapsed
+        );
+        assert_eq!(max_observed.load(Ordering::SeqCst), 4);
+
+        // Verify semaphore enforces the concurrency ceiling on 6 targets
+        let active_bound = Arc::new(AtomicUsize::new(0));
+        let max_bound = Arc::new(AtomicUsize::new(0));
+        let six_urls: Vec<String> = (1..=6)
+            .map(|i| format!("https://bound-{}.example.test", i))
+            .collect();
+        let ab = active_bound.clone();
+        let mb = max_bound.clone();
+        let bound_results = execute_batch_scans(
+            temp_db.db.clone(),
+            six_urls,
+            None,
+            DEFAULT_BATCH_SCAN_CONCURRENCY,
+            move |url, _opts| {
+                let active_inner = ab.clone();
+                let max_inner = mb.clone();
+                async move {
+                    let current = active_inner.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_inner.fetch_max(current, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    active_inner.fetch_sub(1, Ordering::SeqCst);
+                    Ok(mock_report(&format!("scan_{}", url), &url, 88, 0))
+                }
+            },
+        )
+        .await;
+
+        assert_eq!(bound_results.len(), 6);
+        assert!(
+            max_bound.load(Ordering::SeqCst) <= DEFAULT_BATCH_SCAN_CONCURRENCY,
+            "Concurrency exceeded cap: {}",
+            max_bound.load(Ordering::SeqCst)
+        );
+        assert!(
+            max_bound.load(Ordering::SeqCst) >= 2,
+            "Expected concurrent execution, max observed was {}",
+            max_bound.load(Ordering::SeqCst)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_scan_batch_preserves_input_order_and_persists_results() {
+        let temp_db = TempDb::new("batch_order");
+
+        // Later targets finish much faster than earlier targets; blank lines are skipped.
+        let urls = vec![
+            "   ".to_string(),
+            "  https://first.example.test  ".to_string(),
+            "".to_string(),
+            "https://second.example.test".to_string(),
+            "https://third-fails.example.test".to_string(),
+            "https://fourth.example.test".to_string(),
+        ];
+
+        let results = execute_batch_scans(
+            temp_db.db.clone(),
+            urls,
+            None,
+            DEFAULT_BATCH_SCAN_CONCURRENCY,
+            |url, _opts| async move {
+                match url.as_str() {
+                    "https://first.example.test" => {
+                        tokio::time::sleep(Duration::from_millis(240)).await;
+                        Ok(mock_report("scan_first", &url, 95, 0))
+                    }
+                    "https://second.example.test" => {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        Ok(mock_report("scan_second", &url, 80, 0))
+                    }
+                    "https://third-fails.example.test" => {
+                        tokio::time::sleep(Duration::from_millis(70)).await;
+                        Err("connection refused".to_string())
+                    }
+                    "https://fourth.example.test" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        Ok(mock_report("scan_fourth", &url, 70, 1))
+                    }
+                    other => Err(format!("unexpected target: {}", other)),
+                }
+            },
+        )
+        .await;
+
+        assert_eq!(results.len(), 4);
+        assert_eq!(results[0].url, "https://first.example.test");
+        assert_eq!(results[0].status, "completed");
+        assert!(results[0].report.is_some());
+        assert!(results[0].error.is_none());
+
+        assert_eq!(results[1].url, "https://second.example.test");
+        assert_eq!(results[1].status, "completed");
+        assert!(results[1].report.is_some());
+
+        assert_eq!(results[2].url, "https://third-fails.example.test");
+        assert_eq!(results[2].status, "failed");
+        assert!(results[2].report.is_none());
+        assert_eq!(results[2].error.as_deref(), Some("connection refused"));
+
+        assert_eq!(results[3].url, "https://fourth.example.test");
+        assert_eq!(results[3].status, "completed");
+        assert!(results[3].report.is_some());
+
+        let history = temp_db.db.get_history().expect("failed to load history");
+        assert_eq!(history.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn test_watchdog_fast_targets_save_and_alert_before_slow_target_finishes() {
+        let temp_db = TempDb::new("watchdog_concurrent");
+
+        // Create 3 monitors with unique timestamp-based IDs and mark all 3 as due.
+        let past_due = (Utc::now() - ChronoDuration::minutes(5)).to_rfc3339();
+        let last_scanned = (Utc::now() - ChronoDuration::hours(2)).to_rfc3339();
+
+        let slow_mon = temp_db
+            .db
+            .add_monitor("https://slow.example.test", 1)
+            .expect("add slow monitor");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let fast_drop_mon = temp_db
+            .db
+            .add_monitor("https://fast-drop.example.test", 1)
+            .expect("add fast_drop monitor");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let fast_crit_mon = temp_db
+            .db
+            .add_monitor("https://fast-crit.example.test", 1)
+            .expect("add fast_crit monitor");
+
+        temp_db
+            .db
+            .update_monitor_scan(&slow_mon.id, &last_scanned, &past_due, 85)
+            .expect("make slow monitor due");
+        temp_db
+            .db
+            .update_monitor_scan(&fast_drop_mon.id, &last_scanned, &past_due, 95)
+            .expect("make fast_drop monitor due");
+        temp_db
+            .db
+            .update_monitor_scan(&fast_crit_mon.id, &last_scanned, &past_due, 80)
+            .expect("make fast_crit monitor due");
+
+        let due_targets = temp_db
+            .db
+            .get_due_monitors(&Utc::now().to_rfc3339())
+            .expect("fetch due monitors");
+        assert_eq!(due_targets.len(), 3);
+
+        let slow_finished_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let emitted_alerts: Arc<Mutex<Vec<(String, String, Instant, bool)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+
+        let slow_fin_clone = slow_finished_at.clone();
+        let alerts_clone = emitted_alerts.clone();
+        let db_for_alert_check = temp_db.db.clone();
+
+        run_watchdog_cycle(
+            temp_db.db.clone(),
+            due_targets,
+            DEFAULT_WATCHDOG_SCAN_CONCURRENCY,
+            move |url| {
+                let slow_fin = slow_fin_clone.clone();
+                async move {
+                    match url.as_str() {
+                        "https://slow.example.test" => {
+                            tokio::time::sleep(Duration::from_millis(450)).await;
+                            *slow_fin.lock().unwrap() = Some(Instant::now());
+                            Err("timed out".to_string())
+                        }
+                        "https://fast-drop.example.test" => {
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                            Ok(mock_report("scan_fast_drop", &url, 60, 0))
+                        }
+                        "https://fast-crit.example.test" => {
+                            tokio::time::sleep(Duration::from_millis(40)).await;
+                            Ok(mock_report("scan_fast_crit", &url, 80, 2))
+                        }
+                        other => Err(format!("unexpected monitor url: {}", other)),
+                    }
+                }
+            },
+            move |event, payload| {
+                let target_url = payload["target_url"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let saved_already = db_for_alert_check
+                    .get_history()
+                    .map(|h| h.iter().any(|s| s.target_url == target_url))
+                    .unwrap_or(false);
+                alerts_clone.lock().unwrap().push((
+                    event.to_string(),
+                    target_url,
+                    Instant::now(),
+                    saved_already,
+                ));
+            },
+        )
+        .await;
+
+        let slow_done = slow_finished_at
+            .lock()
+            .unwrap()
+            .expect("slow target should have finished");
+        let alerts = emitted_alerts.lock().unwrap();
+
+        // Both fast targets should emit all 3 alert channels (6 total events).
+        assert_eq!(alerts.len(), 6);
+        for target in [
+            "https://fast-drop.example.test",
+            "https://fast-crit.example.test",
+        ] {
+            for event_name in ["monitor_alert", "watchdog_alert", "watchdog-alert"] {
+                let entry = alerts
+                    .iter()
+                    .find(|(ev, url, _, _)| ev == event_name && url == target)
+                    .unwrap_or_else(|| {
+                        panic!("missing alert {} for {}", event_name, target);
+                    });
+                assert!(
+                    entry.3,
+                    "report for {} should be saved in SQLite before alert emission",
+                    target
+                );
+                assert!(
+                    entry.2 < slow_done,
+                    "alert {} for {} was emitted after slow target finished",
+                    event_name,
+                    target
+                );
+                assert!(
+                    slow_done.duration_since(entry.2) >= Duration::from_millis(150),
+                    "expected fast target alert for {} to arrive well before slow timeout",
+                    target
+                );
+            }
+        }
+
+        // Verify all 3 monitors were rescheduled and none remain immediately due.
+        let remaining_due = temp_db
+            .db
+            .get_due_monitors(&Utc::now().to_rfc3339())
+            .expect("check remaining due monitors");
+        assert!(
+            remaining_due.is_empty(),
+            "expected no due monitors remaining after cycle, found {}",
+            remaining_due.len()
+        );
+
+        let history = temp_db.db.get_history().expect("load saved scans");
+        assert_eq!(history.len(), 2);
+    }
 }

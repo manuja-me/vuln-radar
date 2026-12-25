@@ -1,16 +1,7 @@
 <script lang="ts">
   import { CATEGORY_LABELS, type Finding } from "$lib/types";
   import SeverityBadge from "./SeverityBadge.svelte";
-  import {
-    ChevronDown,
-    ChevronUp,
-    Shield,
-    ExternalLink,
-    Terminal,
-    Sparkles,
-    Copy,
-    Check,
-  } from "lucide-svelte";
+  import { ChevronDown, ChevronUp, Sparkles, Copy, Check, ExternalLink } from "lucide-svelte";
 
   let { finding, targetUrl = "" }: { finding: Finding; targetUrl?: string } = $props();
   let expanded = $state(false);

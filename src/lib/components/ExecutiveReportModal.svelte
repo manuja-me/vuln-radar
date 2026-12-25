@@ -1,20 +1,6 @@
 <script lang="ts">
   import { getSeverityDeductions, type ScanReport } from "$lib/types";
-  import {
-    X,
-    Printer,
-    Shield,
-    Globe,
-    AlertOctagon,
-    AlertTriangle,
-    Info,
-    CheckCircle2,
-    Lock,
-    Mail,
-    Server,
-    ExternalLink,
-    Clock,
-  } from "lucide-svelte";
+  import { X, Printer, Shield, Globe, Info, Mail, Server } from "lucide-svelte";
   import ScoreGauge from "./ScoreGauge.svelte";
   import SeverityBadge from "./SeverityBadge.svelte";
 
