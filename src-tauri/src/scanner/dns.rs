@@ -1,6 +1,9 @@
 use crate::models::{Category, DnsRecord, DnsSecurityReport, Finding, Severity};
+use crate::scanner::http::read_bounded_json;
 use reqwest::Client;
 use serde::Deserialize;
+
+const MAX_DOH_RESPONSE_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 struct DohAnswer {
@@ -68,7 +71,7 @@ async fn query_doh(client: &Client, name: &str, record_type: &str) -> (Vec<DohAn
         .await
     {
         if resp.status().is_success() {
-            if let Ok(doh) = resp.json::<DohResponse>().await {
+            if let Ok(doh) = read_bounded_json::<DohResponse>(resp, MAX_DOH_RESPONSE_BYTES).await {
                 let elapsed = start.elapsed().as_millis() as u64;
                 let dnssec = doh.ad.unwrap_or(false);
                 let answers = doh.answer.unwrap_or_default();
@@ -90,7 +93,7 @@ async fn query_doh(client: &Client, name: &str, record_type: &str) -> (Vec<DohAn
     {
         let elapsed = start.elapsed().as_millis() as u64;
         if resp.status().is_success() {
-            if let Ok(doh) = resp.json::<DohResponse>().await {
+            if let Ok(doh) = read_bounded_json::<DohResponse>(resp, MAX_DOH_RESPONSE_BYTES).await {
                 let dnssec = doh.ad.unwrap_or(false);
                 let answers = doh.answer.unwrap_or_default();
                 return (answers, dnssec, elapsed);
