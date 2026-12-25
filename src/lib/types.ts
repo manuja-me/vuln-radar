@@ -296,3 +296,59 @@ export type SwissTheme = "swiss-dark" | "swiss-light";
 export interface ThemeState {
   current: SwissTheme;
 }
+
+export type DiffStatus = "added" | "resolved" | "changed" | "unchanged";
+
+export interface SeverityDelta {
+  total: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  info: number;
+}
+
+export interface FindingDiff {
+  status: DiffStatus;
+  finding: Finding;
+  previous_severity?: Severity | null;
+  previous_evidence?: string | null;
+}
+
+export interface PortDiff {
+  added_ports: OpenPort[];
+  removed_ports: OpenPort[];
+}
+
+export interface ScanDiffReport {
+  baseline_scan_id: string;
+  target_scan_id: string;
+  baseline_target_url: string;
+  target_target_url: string;
+  different_targets: boolean;
+  baseline_scanned_at: string;
+  target_scanned_at: string;
+  baseline_score: number;
+  target_score: number;
+  score_delta: number;
+  severity_delta: SeverityDelta;
+  added_findings: FindingDiff[];
+  resolved_findings: FindingDiff[];
+  changed_findings: FindingDiff[];
+  unchanged_findings: FindingDiff[];
+  technologies_added: string[];
+  technologies_removed: string[];
+  port_diff?: PortDiff | null;
+}
+
+export interface WatchdogAlert {
+  target_url: string;
+  new_score: number;
+  previous_score: number;
+  critical_count: number;
+  baseline_scan_id?: string | null;
+  current_scan_id?: string | null;
+  added_count?: number;
+  resolved_count?: number;
+  top_added_findings?: string[];
+}

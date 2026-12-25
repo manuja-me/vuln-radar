@@ -3,6 +3,7 @@
   import {
     TRIAGE_STATUS_LABELS,
     type MonitorTarget,
+    type ScanDiffReport,
     type ScanOptions,
     type ScanProgressEvent,
     type ScanReport,
@@ -10,6 +11,7 @@
     type TriageChangePayload,
     type TriageRule,
     type TriageUpdateResult,
+    type WatchdogAlert,
   } from "$lib/types";
   import AppHeader from "$lib/components/AppHeader.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
@@ -101,12 +103,22 @@
   }
 
   // Watchdog Alert Banner
-  let watchdogAlert = $state<{
-    target_url: string;
-    new_score: number;
-    previous_score: number;
-    critical_count: number;
-  } | null>(null);
+  let watchdogAlert = $state<WatchdogAlert | null>(null);
+  let pendingDiffPair = $state<{ baselineId: string; targetId: string; nonce: number } | null>(
+    null
+  );
+
+  const watchdogCanViewDiff = $derived.by(() => {
+    if (
+      !watchdogAlert?.baseline_scan_id ||
+      !watchdogAlert?.current_scan_id ||
+      watchdogAlert.baseline_scan_id === watchdogAlert.current_scan_id
+    ) {
+      return false;
+    }
+    const ids = new Set(history.map((h) => h.id));
+    return ids.has(watchdogAlert.baseline_scan_id) && ids.has(watchdogAlert.current_scan_id);
+  });
 
   async function invokeTauri<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     try {
@@ -239,10 +251,9 @@
     (async () => {
       try {
         const { listen } = await import("@tauri-apps/api/event");
-        unlistenWatchdog = await listen<any>("watchdog_alert", (event) => {
+        unlistenWatchdog = await listen<WatchdogAlert>("watchdog_alert", async (event) => {
           watchdogAlert = event.payload;
-          loadMonitors();
-          loadHistory();
+          await Promise.all([loadMonitors(), loadHistory()]);
           showToast(`Watchdog: Security alert on ${event.payload.target_url}`, "error");
         });
         unlistenScanProgress = await listen<ScanProgressEvent>("scan_progress", (event) => {
@@ -386,6 +397,33 @@
     }
   }
 
+  async function handleCompareScans(baselineId: string, targetId: string): Promise<ScanDiffReport> {
+    return await invokeTauri<ScanDiffReport>("compare_scans", {
+      baselineId,
+      targetId,
+    });
+  }
+
+  async function handleExportDiffMarkdown(diffReport: ScanDiffReport): Promise<string> {
+    return await invokeTauri<string>("export_diff_markdown", {
+      diffReport,
+    });
+  }
+
+  function handleOpenWatchdogDiff() {
+    if (!watchdogAlert?.baseline_scan_id || !watchdogAlert?.current_scan_id) {
+      showToast("Baseline snapshot is unavailable for comparison", "error");
+      return;
+    }
+    pendingDiffPair = {
+      baselineId: watchdogAlert.baseline_scan_id,
+      targetId: watchdogAlert.current_scan_id,
+      nonce: Date.now(),
+    };
+    currentWorkspace = "history";
+    watchdogAlert = null;
+  }
+
   async function handleAddMonitor(url: string, intervalHours: number) {
     try {
       await invokeTauri("add_monitor", { url, intervalHours });
@@ -500,28 +538,47 @@
     <div
       class="bg-error-container text-on-error-container border-b border-error/40 px-4 py-2 text-xs flex items-center justify-between gap-4 animate-fade-in flex-shrink-0 print:hidden"
     >
-      <div class="flex items-center gap-2.5 min-w-0">
+      <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
         <Bell class="w-4 h-4 text-error animate-bounce flex-shrink-0" />
         <span class="font-bold uppercase tracking-wider font-mono text-[10px]">
           Watchdog Alert:
         </span>
         <span class="truncate font-mono font-bold text-on-surface">{watchdogAlert.target_url}</span>
         <span class="hidden sm:inline text-xs">
-          Score dropped from {watchdogAlert.previous_score} to {watchdogAlert.new_score} ({watchdogAlert.critical_count}
-          critical issues detected)
+          Score {watchdogAlert.previous_score} → {watchdogAlert.new_score} ({watchdogAlert.critical_count}
+          critical)
         </span>
+        {#if watchdogAlert.added_count !== undefined || watchdogAlert.resolved_count !== undefined}
+          <span class="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase">
+            <span class="px-1.5 py-0.5 rounded bg-black/30 text-white border border-white/25">
+              +{watchdogAlert.added_count ?? 0} added
+            </span>
+            <span
+              class="px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-400/40"
+            >
+              -{watchdogAlert.resolved_count ?? 0} resolved
+            </span>
+          </span>
+        {/if}
+        {#if watchdogAlert.top_added_findings && watchdogAlert.top_added_findings.length > 0}
+          <span
+            class="hidden lg:inline text-[11px] text-on-error-container/85 truncate max-w-md font-mono"
+          >
+            Top new: {watchdogAlert.top_added_findings.slice(0, 3).join(" • ")}
+          </span>
+        {/if}
       </div>
       <div class="flex items-center gap-2 flex-shrink-0">
         <button
           type="button"
-          onclick={() => {
-            targetUrl = watchdogAlert!.target_url;
-            handleScan(watchdogAlert!.target_url);
-            watchdogAlert = null;
-          }}
-          class="px-2.5 py-1 bg-primary text-on-primary font-bold rounded text-xs cursor-pointer transition-all shadow-sm"
+          disabled={!watchdogCanViewDiff}
+          onclick={handleOpenWatchdogDiff}
+          title={watchdogCanViewDiff
+            ? "Open scan diff between baseline and current snapshot"
+            : "Baseline or current snapshot is unavailable in history"}
+          class="px-2.5 py-1 bg-primary text-on-primary disabled:opacity-40 font-bold rounded text-xs cursor-pointer disabled:cursor-not-allowed transition-all shadow-sm"
         >
-          View Audit
+          View Diff
         </button>
         <button
           type="button"
@@ -659,9 +716,13 @@
       {:else if currentWorkspace === "history"}
         <HistoryWorkspace
           {history}
+          {pendingDiffPair}
+          onConsumePendingDiff={() => (pendingDiffPair = null)}
           onSelectScan={handleSelectHistoryScan}
           onDeleteScan={handleDeleteScan}
           onClearHistory={handleClearAllHistory}
+          onCompareScans={handleCompareScans}
+          onExportDiffMarkdown={handleExportDiffMarkdown}
         />
 
         <!-- 10. WORKSPACE 08: SETTINGS & ENGINE CONFIGURATION -->
