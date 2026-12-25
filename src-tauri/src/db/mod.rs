@@ -13,14 +13,14 @@ impl Database {
         let conn = Connection::open(db_path)?;
 
         // High-performance, low-memory SQLite tuning: WAL mode, 2MB cache, incremental vacuum
-        let _ = conn.execute_batch(
+        conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
              PRAGMA cache_size = -2000;
              PRAGMA busy_timeout = 5000;
              PRAGMA auto_vacuum = INCREMENTAL;",
-        );
+        )?;
 
         conn.execute(
             "CREATE TABLE IF NOT EXISTS scans (
@@ -117,8 +117,8 @@ impl Database {
     }
 
     pub fn save_scan(&self, report: &ScanReport) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
         let report_json = serde_json::to_string(report).unwrap_or_default();
+        let conn = self.conn.lock().unwrap();
 
         conn.execute(
             "INSERT OR REPLACE INTO scans (
@@ -174,18 +174,22 @@ impl Database {
     }
 
     pub fn get_scan_report(&self, scan_id: &str) -> Result<Option<ScanReport>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT report_json FROM scans WHERE id = ?1")?;
-        let json_str: Option<String> = stmt.query_row(params![scan_id], |r| r.get(0)).ok();
+        let json_str: Option<String> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare("SELECT report_json FROM scans WHERE id = ?1")?;
+            stmt.query_row(params![scan_id], |r| r.get(0)).ok()
+        };
         Ok(json_str.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
     pub fn get_latest_scan_for_target(&self, target_url: &str) -> Result<Option<ScanReport>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT report_json FROM scans WHERE target_url = ?1 ORDER BY scanned_at DESC LIMIT 1",
-        )?;
-        let json_str: Option<String> = stmt.query_row(params![target_url], |r| r.get(0)).ok();
+        let json_str: Option<String> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT report_json FROM scans WHERE target_url = ?1 ORDER BY scanned_at DESC LIMIT 1",
+            )?;
+            stmt.query_row(params![target_url], |r| r.get(0)).ok()
+        };
         Ok(json_str.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
@@ -289,8 +293,8 @@ impl Database {
     }
 
     pub fn save_wordlist(&self, record: &WordlistRecord) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
         let paths_json = serde_json::to_string(&record.paths).unwrap_or_else(|_| "[]".to_string());
+        let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT OR REPLACE INTO wordlists (
                 id, name, category, description, paths_json, item_count, is_custom, created_at, updated_at
@@ -311,27 +315,39 @@ impl Database {
     }
 
     pub fn get_wordlists(&self) -> Result<Vec<WordlistRecord>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, name, category, description, paths_json, item_count, is_custom, created_at, updated_at
-             FROM wordlists ORDER BY is_custom ASC, id ASC",
-        )?;
-        let list: Vec<WordlistRecord> = stmt.query_map([], map_wordlist_row)?.flatten().collect();
-        Ok(list)
+        let raw_rows: Vec<RawWordlistRow> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT id, name, category, description, paths_json, item_count, is_custom, created_at, updated_at
+                 FROM wordlists ORDER BY is_custom ASC, id ASC",
+            )?;
+            let rows = stmt
+                .query_map([], map_raw_wordlist_row)?
+                .flatten()
+                .collect();
+            rows
+        };
+        Ok(raw_rows
+            .into_iter()
+            .map(RawWordlistRow::into_record)
+            .collect())
     }
 
     pub fn get_wordlist_by_id(&self, id: &str) -> Result<Option<WordlistRecord>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, name, category, description, paths_json, item_count, is_custom, created_at, updated_at
-             FROM wordlists WHERE id = ?1",
-        )?;
-        let mut rows = stmt.query_map(params![id], map_wordlist_row)?;
-        if let Some(res) = rows.next() {
-            Ok(Some(res?))
-        } else {
-            Ok(None)
-        }
+        let raw_row: Option<RawWordlistRow> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT id, name, category, description, paths_json, item_count, is_custom, created_at, updated_at
+                 FROM wordlists WHERE id = ?1",
+            )?;
+            let mut rows = stmt.query_map(params![id], map_raw_wordlist_row)?;
+            if let Some(res) = rows.next() {
+                Some(res?)
+            } else {
+                None
+            }
+        };
+        Ok(raw_row.map(RawWordlistRow::into_record))
     }
 
     pub fn delete_wordlist(&self, id: &str) -> Result<()> {
@@ -355,17 +371,44 @@ fn map_monitor_row(row: &rusqlite::Row) -> rusqlite::Result<MonitorTarget> {
     })
 }
 
-fn map_wordlist_row(row: &rusqlite::Row) -> rusqlite::Result<WordlistRecord> {
-    let paths_json: String = row.get(4)?;
-    let paths: Vec<String> = serde_json::from_str(&paths_json).unwrap_or_default();
+struct RawWordlistRow {
+    id: String,
+    name: String,
+    category: String,
+    description: String,
+    paths_json: String,
+    item_count: usize,
+    is_custom: bool,
+    created_at: String,
+    updated_at: String,
+}
+
+impl RawWordlistRow {
+    fn into_record(self) -> WordlistRecord {
+        let paths: Vec<String> = serde_json::from_str(&self.paths_json).unwrap_or_default();
+        WordlistRecord {
+            id: self.id,
+            name: self.name,
+            category: self.category,
+            description: self.description,
+            paths,
+            item_count: self.item_count,
+            is_custom: self.is_custom,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+fn map_raw_wordlist_row(row: &rusqlite::Row) -> rusqlite::Result<RawWordlistRow> {
     let is_custom_int: i32 = row.get(6)?;
 
-    Ok(WordlistRecord {
+    Ok(RawWordlistRow {
         id: row.get(0)?,
         name: row.get(1)?,
         category: row.get(2)?,
         description: row.get(3)?,
-        paths,
+        paths_json: row.get(4)?,
         item_count: row.get::<_, i64>(5)? as usize,
         is_custom: is_custom_int == 1,
         created_at: row.get(7)?,
@@ -376,15 +419,27 @@ fn map_wordlist_row(row: &rusqlite::Row) -> rusqlite::Result<WordlistRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{Category, Finding, Severity};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-    fn temp_db_path(name: &str) -> PathBuf {
-        let mut p = std::env::temp_dir();
-        p.push(format!(
-            "vuln_radar_test_{}_{}.db",
-            name,
-            Utc::now().timestamp_nanos_opt().unwrap_or(0)
-        ));
-        p
+    static TEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_db_path(label: &str) -> PathBuf {
+        let n = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "vuln_radar_db_test_{}_{}_{}.db",
+            label,
+            std::process::id(),
+            n
+        ))
+    }
+
+    fn cleanup_db_files(path: &PathBuf) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 
     fn sample_report(id: &str, url: &str, scanned_at: &str, score: u32) -> ScanReport {
@@ -412,9 +467,50 @@ mod tests {
         }
     }
 
+    fn sample_large_report(id: &str) -> ScanReport {
+        let findings: Vec<Finding> = (0..200)
+            .map(|i| {
+                Finding::new(
+                    format!("finding-{i}"),
+                    format!("Security Finding #{i}"),
+                    Severity::Medium,
+                    Category::SecurityHeaders,
+                    "Detailed vulnerability description ".repeat(6),
+                    "Detailed security impact analysis ".repeat(4),
+                    "Detailed remediation steps ".repeat(4),
+                    "A05:2021 - Security Misconfiguration",
+                )
+            })
+            .collect();
+
+        ScanReport {
+            id: id.to_string(),
+            target_url: "https://example.com".to_string(),
+            scanned_at: "2026-12-25T00:00:00Z".to_string(),
+            status_code: 200,
+            response_time_ms: 42,
+            security_score: 72,
+            total_findings: findings.len(),
+            critical_count: 0,
+            high_count: 0,
+            medium_count: findings.len(),
+            low_count: 0,
+            info_count: 0,
+            findings,
+            server_info: Some("nginx/1.18.0".to_string()),
+            technologies_detected: vec!["nginx".to_string()],
+            response_headers: vec![("server".to_string(), "nginx/1.18.0".to_string())],
+            subdomains: vec!["api.example.com".to_string()],
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        }
+    }
+
     #[test]
     fn test_get_latest_scan_for_target_returns_most_recent() {
         let db_path = temp_db_path("latest_target");
+        cleanup_db_files(&db_path);
         let db = Database::new(db_path.clone()).expect("Failed to create test DB");
 
         db.save_scan(&sample_report(
@@ -451,6 +547,155 @@ mod tests {
             .unwrap();
         assert!(missing.is_none());
 
-        let _ = std::fs::remove_file(db_path);
+        drop(db);
+        cleanup_db_files(&db_path);
+    }
+
+    fn sample_10k_wordlist(id: &str) -> WordlistRecord {
+        let paths: Vec<String> = (0..10_000)
+            .map(|i| format!("/api/v1/resource/segment_{i:05}/endpoint"))
+            .collect();
+        let item_count = paths.len();
+        WordlistRecord {
+            id: id.to_string(),
+            name: "10k Custom Wordlist".to_string(),
+            category: "custom".to_string(),
+            description: "10,000-path test wordlist".to_string(),
+            paths,
+            item_count,
+            is_custom: true,
+            created_at: "2026-12-25T00:00:00Z".to_string(),
+            updated_at: "2026-12-25T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_database_roundtrip_scan_and_10k_wordlist() {
+        let db_path = temp_db_path("roundtrip");
+        cleanup_db_files(&db_path);
+
+        let db = Database::new(db_path.clone()).expect("Database::new should succeed");
+        let report = sample_large_report("scan_roundtrip_1");
+        db.save_scan(&report).expect("save_scan should succeed");
+
+        let loaded_report = db
+            .get_scan_report("scan_roundtrip_1")
+            .expect("get_scan_report should succeed")
+            .expect("saved scan report should exist");
+        assert_eq!(loaded_report.id, report.id);
+        assert_eq!(loaded_report.findings.len(), 200);
+
+        let wl = sample_10k_wordlist("custom_10k");
+        db.save_wordlist(&wl).expect("save_wordlist should succeed");
+
+        let loaded_wl = db
+            .get_wordlist_by_id("custom_10k")
+            .expect("get_wordlist_by_id should succeed")
+            .expect("saved wordlist should exist");
+        assert_eq!(loaded_wl.paths.len(), 10_000);
+        assert_eq!(
+            loaded_wl.paths[0],
+            "/api/v1/resource/segment_00000/endpoint"
+        );
+        assert_eq!(
+            loaded_wl.paths[9_999],
+            "/api/v1/resource/segment_09999/endpoint"
+        );
+
+        let all_wordlists = db.get_wordlists().expect("get_wordlists should succeed");
+        assert!(all_wordlists
+            .iter()
+            .any(|w| w.id == "custom_10k" && w.paths.len() == 10_000));
+
+        drop(db);
+        cleanup_db_files(&db_path);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_concurrent_spawn_blocking_db_does_not_stall_tokio_timer() {
+        let db_path = temp_db_path("concurrency");
+        cleanup_db_files(&db_path);
+
+        let db = Arc::new(Database::new(db_path.clone()).expect("Database::new should succeed"));
+        let wl = sample_10k_wordlist("wl_10k_concurrent");
+        db.save_wordlist(&wl)
+            .expect("seed 10k wordlist should succeed");
+        let seed_report = sample_large_report("scan_seed");
+        db.save_scan(&seed_report)
+            .expect("seed scan should succeed");
+
+        let done = Arc::new(AtomicBool::new(false));
+        let done_timer = Arc::clone(&done);
+        let timer_handle = tokio::spawn(async move {
+            let interval = Duration::from_millis(5);
+            let mut max_overshoot = Duration::ZERO;
+            let mut ticks = 0usize;
+            while !done_timer.load(Ordering::Relaxed) {
+                let started = Instant::now();
+                tokio::time::sleep(interval).await;
+                let overshoot = started.elapsed().saturating_sub(interval);
+                if overshoot > max_overshoot {
+                    max_overshoot = overshoot;
+                }
+                ticks += 1;
+            }
+            (ticks, max_overshoot)
+        });
+
+        let mut handles = Vec::new();
+        for worker in 0..4 {
+            let db_worker = Arc::clone(&db);
+            let report = sample_large_report(&format!("scan_worker_{worker}"));
+            handles.push(tokio::spawn(async move {
+                for iter in 0..10 {
+                    let db_call = Arc::clone(&db_worker);
+                    match (worker + iter) % 3 {
+                        0 => {
+                            let rep = report.clone();
+                            tokio::task::spawn_blocking(move || db_call.save_scan(&rep))
+                                .await
+                                .expect("spawn_blocking save_scan should not panic")
+                                .expect("save_scan should succeed");
+                        }
+                        1 => {
+                            let fetched = tokio::task::spawn_blocking(move || {
+                                db_call.get_scan_report("scan_seed")
+                            })
+                            .await
+                            .expect("spawn_blocking get_scan_report should not panic")
+                            .expect("get_scan_report should succeed")
+                            .expect("seed scan should exist");
+                            assert_eq!(fetched.findings.len(), 200);
+                        }
+                        _ => {
+                            let fetched = tokio::task::spawn_blocking(move || {
+                                db_call.get_wordlist_by_id("wl_10k_concurrent")
+                            })
+                            .await
+                            .expect("spawn_blocking get_wordlist_by_id should not panic")
+                            .expect("get_wordlist_by_id should succeed")
+                            .expect("10k wordlist should exist");
+                            assert_eq!(fetched.paths.len(), 10_000);
+                        }
+                    }
+                }
+            }));
+        }
+
+        for h in handles {
+            h.await.expect("worker task should succeed");
+        }
+        done.store(true, Ordering::Relaxed);
+        let (ticks, max_overshoot) = timer_handle.await.expect("timer task should succeed");
+
+        assert!(ticks > 0, "timer task should have executed ticks");
+        assert!(
+            max_overshoot < Duration::from_millis(80),
+            "Tokio timer task was stalled (max overshoot: {:?})",
+            max_overshoot
+        );
+
+        drop(db);
+        cleanup_db_files(&db_path);
     }
 }
