@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Finding } from "$lib/types";
+  import { CATEGORY_LABELS, type Finding } from "$lib/types";
   import SeverityBadge from "./SeverityBadge.svelte";
   import {
     ChevronDown,
@@ -12,23 +12,29 @@
     Check,
   } from "lucide-svelte";
 
-  let { finding }: { finding: Finding } = $props();
+  let { finding, targetUrl = "" }: { finding: Finding; targetUrl?: string } = $props();
   let expanded = $state(false);
-  let copiedEvidence = $state(false);
+  let copiedCurl = $state(false);
   let copiedRemediationText = $state(false);
   let copiedAiPrompt = $state(false);
+
+  const sanitizedTargetUrl = $derived.by(() => {
+    const raw = targetUrl?.trim() || "https://target.endpoint";
+    return raw.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  });
+
+  const pocCurl = $derived(`curl -i -s -k -X GET "${sanitizedTargetUrl}"`);
 
   function toggle() {
     expanded = !expanded;
   }
 
-  async function copyEvidence(e: MouseEvent) {
+  async function copyPocCurl(e: MouseEvent) {
     e.stopPropagation();
-    if (!finding.evidence) return;
     try {
-      await navigator.clipboard.writeText(finding.evidence);
-      copiedEvidence = true;
-      setTimeout(() => (copiedEvidence = false), 2000);
+      await navigator.clipboard.writeText(pocCurl);
+      copiedCurl = true;
+      setTimeout(() => (copiedCurl = false), 2000);
     } catch {}
   }
 
@@ -50,21 +56,6 @@
       setTimeout(() => (copiedAiPrompt = false), 2000);
     } catch {}
   }
-
-  const categoryLabels: Record<string, string> = {
-    security_headers: "SECURITY HEADERS",
-    cookie_security: "COOKIE POLICY",
-    vulnerable_dependency: "DEPENDENCY VULNERABILITY",
-    information_disclosure: "INFO EXPOSURE",
-    tls_ssl: "TLS / CIPHERS",
-    cors_misconfiguration: "CORS CONFIG",
-    insecure_form: "FORM HYGIENE",
-    dom_security: "DOM INTEGRITY",
-    dns_email_security: "DNS & DMARC",
-    endpoint_exposure: "ENDPOINT DISCLOSURE",
-    port_exposure: "NETWORK PORT",
-    rce_risk: "RCE HEURISTIC",
-  };
 
   const severityBorders: Record<string, string> = {
     critical: "border-l-error",
@@ -110,6 +101,9 @@
       <span class="font-bold text-primary text-xs">
         {cvssScores[finding.severity] || "CVSS 5.0"}
       </span>
+      <span class="text-[10px] text-on-surface-variant font-semibold hidden md:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
+        {CATEGORY_LABELS[finding.category]}
+      </span>
       <span class="text-[10px] text-outline font-semibold hidden sm:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
         {finding.owasp_category}
       </span>
@@ -135,27 +129,25 @@
         <div class="lg:col-span-6 flex flex-col gap-2.5">
           <div class="flex items-center justify-between text-[11px] font-mono text-outline">
             <span class="uppercase tracking-wider font-bold">Proof of Concept Probe</span>
-            {#if finding.evidence}
-              <button
-                type="button"
-                onclick={copyEvidence}
-                class="text-secondary hover:underline flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase cursor-pointer"
-              >
-                {#if copiedEvidence}
-                  <Check class="w-3 h-3 text-tertiary" />
-                  <span>COPIED REPRO</span>
-                {:else}
-                  <Copy class="w-3 h-3" />
-                  <span>COPY REPRO cURL</span>
-                {/if}
-              </button>
-            {/if}
+            <button
+              type="button"
+              onclick={copyPocCurl}
+              class="text-secondary hover:underline flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase cursor-pointer"
+            >
+              {#if copiedCurl}
+                <Check class="w-3 h-3 text-tertiary" />
+                <span>COPIED REPRO</span>
+              {:else}
+                <Copy class="w-3 h-3" />
+                <span>COPY REPRO cURL</span>
+              {/if}
+            </button>
           </div>
 
           <div class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-on-surface overflow-x-auto leading-relaxed select-text">
             <span class="text-outline"># Diagnostic Security Assessment</span>
             <div class="text-on-surface mt-1 break-all">
-              curl -i -s -k -X GET "{finding.references?.[0] || 'https://target.endpoint'}"
+              {pocCurl}
             </div>
           </div>
 
