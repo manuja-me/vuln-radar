@@ -51,6 +51,7 @@
   let updateVersion = $state("");
   let updateModalRef: any = $state(null);
   let exportMarkdown = $state("");
+  let exportSarif = $state("");
   const currentAppVersion = "1.5.2";
 
   function handleCheckUpdates() {
@@ -343,13 +344,13 @@
       return;
     }
 
-    try {
-      exportMarkdown = await invokeTauri<string>("export_report_markdown", {
-        report,
-      });
-    } catch {
-      exportMarkdown = "";
-    }
+    const [mdResult, sarifResult] = await Promise.allSettled([
+      invokeTauri<string>("export_report_markdown", { report }),
+      invokeTauri<string>("export_report_sarif", { report }),
+    ]);
+
+    exportMarkdown = mdResult.status === "fulfilled" ? mdResult.value : "";
+    exportSarif = sarifResult.status === "fulfilled" ? sarifResult.value : "";
     isExportOpen = true;
   }
 </script>
@@ -497,6 +498,7 @@
             scanError = null;
             currentWorkspace = "audit";
           }}
+          onNotify={showToast}
           onClose={() => (currentWorkspace = "audit")}
         />
 
@@ -601,6 +603,7 @@
   isOpen={isExportOpen}
   {report}
   markdownContent={exportMarkdown}
+  sarifContent={exportSarif}
   onOpenExecutiveReport={() => {
     isExportOpen = false;
     isExecutiveReportOpen = true;

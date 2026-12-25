@@ -2,6 +2,7 @@
 
 pub mod db;
 pub mod models;
+pub mod sarif;
 pub mod scanner;
 pub mod server;
 pub mod ssrf;
@@ -780,6 +781,16 @@ fn export_report_markdown(report: ScanReport) -> String {
     md
 }
 
+#[tauri::command]
+fn export_report_sarif(report: ScanReport) -> Result<String, String> {
+    sarif::export_report_sarif(&report)
+}
+
+#[tauri::command]
+fn export_fleet_sarif(reports: Vec<ScanReport>) -> Result<String, String> {
+    sarif::export_fleet_sarif(&reports)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -919,6 +930,8 @@ pub fn run() {
             delete_monitor,
             toggle_monitor,
             export_report_markdown,
+            export_report_sarif,
+            export_fleet_sarif,
             get_wordlists,
             save_wordlist,
             delete_wordlist,
