@@ -101,7 +101,7 @@
     activeFilter = "all";
     batchItems = lines.map((url, idx) => ({
       url,
-      status: idx === 0 ? "scanning" : "pending",
+      status: idx < 4 ? "scanning" : "pending",
       report: null,
       error: null,
     }));
@@ -114,11 +114,13 @@
           (event) => {
             const payload = event.payload;
             if (!payload || typeof payload.index !== "number") return;
+            let promotedPending = false;
             batchItems = batchItems.map((existing, idx) => {
               if (idx === payload.index) {
                 return payload.item;
               }
-              if (idx === payload.index + 1 && existing.status === "pending") {
+              if (!promotedPending && existing.status === "pending") {
+                promotedPending = true;
                 return { ...existing, status: "scanning" };
               }
               return existing;
@@ -217,8 +219,8 @@
           </span>
         </div>
         <p class="text-xs text-outline font-mono mt-0.5">
-          Orchestrate sequential vulnerability reconnaissance across multiple web domains and
-          services
+          Orchestrate bounded concurrent vulnerability reconnaissance across multiple web domains
+          and services
         </p>
       </div>
     </div>
@@ -261,8 +263,8 @@
             </span>
           </h3>
           <p class="text-[11px] text-outline font-mono mt-0.5">
-            Enter one domain or URL per line. Audits are processed sequentially to avoid socket
-            exhaustion.
+            Enter one domain or URL per line. Up to 4 audits run concurrently to speed up fleet
+            scans while avoiding socket exhaustion.
           </p>
         </div>
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PortScanReport, OpenPort, ScanOptions } from "$lib/types";
+  import type { PortScanReport, ScanOptions } from "$lib/types";
   import {
     Terminal,
     Copy,
