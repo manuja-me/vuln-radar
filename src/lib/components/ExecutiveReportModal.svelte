@@ -17,6 +17,7 @@
   } from "lucide-svelte";
   import ScoreGauge from "./ScoreGauge.svelte";
   import SeverityBadge from "./SeverityBadge.svelte";
+  import ModalDialog from "./ModalDialog.svelte";
 
   let {
     isOpen = false,
@@ -41,19 +42,15 @@
   }
 </script>
 
-{#if isOpen && report}
-  <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 print:p-0 print:bg-white print:static animate-fade-in overflow-y-auto"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) onClose();
-    }}
-    onkeydown={(e) => {
-      if (e.key === "Escape") onClose();
-    }}
-    tabindex="-1"
-    role="dialog"
-    aria-modal="true"
-  >
+<ModalDialog
+  open={isOpen && !!report}
+  {onClose}
+  labelledBy="executive-report-modal-title"
+  backdrop="blur"
+  printable={true}
+  dialogClass="animate-fade-in"
+>
+  {#if report}
     <div
       class="bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] print:border-none print:bg-white print:text-black rounded-none w-full max-w-4xl max-h-[90vh] print:max-h-none flex flex-col shadow-2xl overflow-hidden print:overflow-visible my-auto text-[var(--color-text-body)]"
     >
@@ -74,6 +71,7 @@
               08 / EXECUTIVE
             </div>
             <h2
+              id="executive-report-modal-title"
               class="text-xs font-mono font-bold text-[var(--color-text-headline)] uppercase tracking-wider"
             >
               Security Assessment Report
@@ -92,6 +90,7 @@
           <button
             type="button"
             onclick={onClose}
+            aria-label="Close executive report dialog"
             class="p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)] hover:bg-[var(--color-surface)] border border-transparent hover:border-[var(--color-hairline)] rounded-none transition-colors cursor-pointer"
           >
             <X class="w-4 h-4" />
@@ -485,5 +484,5 @@
         </div>
       </div>
     </div>
-  </div>
-{/if}
+  {/if}
+</ModalDialog>

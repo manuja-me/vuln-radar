@@ -308,3 +308,70 @@ input[type="range"]::-moz-range-progress {
   background-color: var(--color-secondary, #00e5ff);
   border-radius: 2px;
 }
+
+/* Native HTML <dialog> Modal Wrapper */
+dialog.modal-dialog {
+  margin: 0;
+  padding: 1rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  overflow-y: auto;
+  outline: none;
+}
+
+dialog.modal-dialog[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+dialog.modal-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.75);
+}
+
+dialog.modal-dialog.modal-dialog-blur::backdrop {
+  background-color: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+@media print {
+  html:has(dialog[data-printable="true"][open]),
+  body:has(dialog[data-printable="true"][open]) {
+    height: auto !important;
+    overflow: visible !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body:has(dialog[data-printable="true"][open]) .app-shell-print-hide {
+    display: none !important;
+  }
+
+  dialog.modal-dialog[data-printable="true"][open] {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  dialog.modal-dialog[data-printable="true"]::backdrop {
+    display: none !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
