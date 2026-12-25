@@ -7,12 +7,15 @@
     type ScanReport,
     type Severity,
   } from "$lib/types";
+  import AccessibleCheckbox from "./AccessibleCheckbox.svelte";
   import FindingCard from "./FindingCard.svelte";
   import {
+    AlertOctagon,
     Check,
     CheckCircle2,
     Database,
     FileDown,
+    Loader2,
     Search,
     ShieldAlert,
     Sliders,
@@ -24,8 +27,11 @@
     targetUrl = $bindable(""),
     report = null,
     isScanning = false,
+    scanError = null,
     scanOptions = $bindable(),
     onScan,
+    onDismissError,
+    onRetryScan,
     onOpenExecutiveReport,
     onOpenExport,
     onOpenSettings,
@@ -34,8 +40,11 @@
     targetUrl: string;
     report: ScanReport | null;
     isScanning: boolean;
+    scanError?: string | null;
     scanOptions: ScanOptions;
     onScan: (url?: string) => void;
+    onDismissError?: () => void;
+    onRetryScan?: () => void;
     onOpenExecutiveReport?: () => void;
     onOpenExport?: () => void;
     onOpenSettings?: () => void;
@@ -119,6 +128,14 @@
     selectedSeverity = selectedSeverity === severity ? "all" : severity;
   }
 
+  function focusTargetInput() {
+    const input = document.getElementById("target-url-input") as HTMLInputElement | null;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+
   async function copyCurlCommand() {
     if (!targetUrl) return;
     const cmd = `curl -I -s -L "${targetUrl}"`;
@@ -138,7 +155,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
       <!-- Target Input Group -->
       <div
-        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-control-border focus-within:border-primary transition-colors"
+        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-control-border focus-within:border-outline focus-ring-within transition-colors"
       >
         <span
           class="px-2 py-0.5 rounded font-mono text-[10px] bg-tertiary/10 text-tertiary tracking-wider font-bold mr-2.5"
@@ -148,11 +165,14 @@
         <div class="flex items-center flex-1 min-w-0 font-mono text-xs text-on-surface">
           <input
             id="target-url-input"
-            class="bg-transparent border-0 outline-none w-full text-on-surface focus:text-secondary selection:bg-surface-container-highest"
+            class="bg-transparent border-0 w-full text-on-surface focus:text-secondary selection:bg-surface-container-highest"
             spellcheck="false"
             type="text"
             placeholder="Enter target URL or IP..."
             bind:value={targetUrl}
+            oninput={() => {
+              if (scanError) onDismissError?.();
+            }}
             onkeydown={(e) => {
               if (e.key === "Enter") onScan();
             }}
@@ -268,43 +288,15 @@
     >
       <div class="flex items-center gap-5 sm:gap-6 flex-wrap">
         <!-- Subdomains -->
-        <label
-          class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
-        >
-          <input type="checkbox" bind:checked={scanOptions.include_subdomains} class="sr-only" />
-          <div
-            class="w-4 h-4 rounded flex items-center justify-center border transition-colors {scanOptions.include_subdomains
-              ? 'bg-primary border-primary text-on-primary'
-              : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
-          >
-            {#if scanOptions.include_subdomains}
-              <Check class="w-2.5 h-2.5 stroke-[3]" />
-            {/if}
-          </div>
-          <span>Subdomains</span>
-        </label>
+        <AccessibleCheckbox bind:checked={scanOptions.include_subdomains} label="Subdomains" />
 
         <!-- Port Scan Toggle & Profile -->
         <div class="flex items-center gap-2">
-          <label
-            class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
-          >
-            <input type="checkbox" bind:checked={scanOptions.enable_port_scan} class="sr-only" />
-            <div
-              class="w-4 h-4 rounded flex items-center justify-center border transition-colors {scanOptions.enable_port_scan
-                ? 'bg-primary border-primary text-on-primary'
-                : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
-            >
-              {#if scanOptions.enable_port_scan}
-                <Check class="w-2.5 h-2.5 stroke-[3]" />
-              {/if}
-            </div>
-            <span>Port Recon</span>
-          </label>
+          <AccessibleCheckbox bind:checked={scanOptions.enable_port_scan} label="Port Recon" />
           {#if scanOptions.enable_port_scan}
             <select
               bind:value={scanOptions.port_scan_profile}
-              class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs outline-none ml-1 cursor-pointer"
+              class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs ml-1 cursor-pointer"
             >
               <option value="top20">Top 20</option>
               <option value="top100">Top 100</option>
@@ -319,7 +311,7 @@
           <span class="text-outline">Timeout:</span>
           <select
             bind:value={scanOptions.timeout_seconds}
-            class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs outline-none cursor-pointer"
+            class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs cursor-pointer"
           >
             <option value={5}>5s</option>
             <option value={10}>10s</option>
@@ -342,6 +334,103 @@
       {/if}
     </div>
   </section>
+
+  <!-- INLINE ACTIVE SCAN PROGRESS PANEL -->
+  {#if isScanning}
+    <section
+      aria-live="polite"
+      class="bg-surface-container-low border border-surface-container-high rounded-lg p-4 sm:p-5 flex flex-col gap-3.5 shadow-xs animate-fade-in font-mono"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div
+            class="w-9 h-9 rounded-full bg-surface-container-highest flex items-center justify-center text-primary shrink-0"
+          >
+            <Loader2 class="w-4 h-4 animate-spin" />
+          </div>
+          <div class="min-w-0">
+            <div
+              class="flex items-center gap-2 text-[10px] uppercase font-bold tracking-wider text-primary"
+            >
+              <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
+              <span>Running Multi-Threaded Security Audit</span>
+            </div>
+            <p class="text-xs text-on-surface truncate mt-0.5">
+              Auditing Target Surface: <span class="text-secondary font-semibold">{targetUrl}</span>
+            </p>
+          </div>
+        </div>
+        <span
+          class="px-2.5 py-1 rounded bg-surface-container-lowest border border-surface-container-high text-[10px] uppercase tracking-wider text-outline shrink-0"
+        >
+          Live Pipeline
+        </span>
+      </div>
+
+      <div
+        class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] pt-3 border-t border-surface-container-high/60 text-on-surface-variant"
+      >
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">HTTP HEADERS</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">PORT DISCOVERY</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">DOH ANTI-SPOOF</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <CheckCircle2 class="w-3.5 h-3.5 text-tertiary shrink-0" />
+          <span class="truncate">SCA CVE HEURISTICS</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- INLINE SCAN ERROR BANNER -->
+  {:else if scanError}
+    <section
+      role="alert"
+      class="p-3.5 sm:p-4 bg-surface-container-low border border-error/40 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs text-error font-mono animate-fade-in"
+    >
+      <div class="flex items-start gap-2.5 min-w-0 flex-1">
+        <AlertOctagon class="w-4 h-4 text-error shrink-0 mt-0.5" />
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-error">
+            Audit Execution Failed
+          </div>
+          <p class="text-xs text-on-surface-variant break-words leading-relaxed">
+            {scanError}
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap shrink-0">
+        <button
+          type="button"
+          onclick={() => (onRetryScan ? onRetryScan() : onScan())}
+          class="px-2.5 py-1 bg-error text-surface-container-lowest font-bold rounded cursor-pointer uppercase text-[10px] hover:opacity-90 transition-opacity"
+        >
+          Retry Audit
+        </button>
+        <button
+          type="button"
+          onclick={focusTargetInput}
+          class="px-2.5 py-1 bg-surface-container-lowest border border-surface-container-high text-on-surface hover:bg-surface-container font-bold rounded cursor-pointer uppercase text-[10px] transition-colors"
+        >
+          Edit Target
+        </button>
+        <button
+          type="button"
+          onclick={() => onDismissError?.()}
+          class="px-2.5 py-1 bg-surface-container-lowest border border-error/30 text-error hover:bg-error/10 font-bold rounded cursor-pointer uppercase text-[10px] transition-colors"
+        >
+          Dismiss
+        </button>
+      </div>
+    </section>
+  {/if}
 
   <!-- POSTURE SCORE & SEVERITY GAUGES SECTION -->
   <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch">
@@ -581,7 +670,7 @@
     >
       <!-- Monospace Search Query Input -->
       <div
-        class="h-9.5 flex items-center gap-2.5 bg-surface-container-lowest px-3.5 rounded min-w-[240px] flex-1 border border-surface-container-high focus-within:border-outline transition-colors"
+        class="h-9.5 flex items-center gap-2.5 bg-surface-container-lowest px-3.5 rounded min-w-[240px] flex-1 border border-surface-container-high focus-within:border-outline focus-ring-within transition-colors"
       >
         <Search class="w-3.5 h-3.5 text-outline flex-shrink-0" />
         <input
@@ -589,7 +678,7 @@
           bind:value={searchQuery}
           placeholder="Filter by CVE, header, endpoint, vector..."
           type="text"
-          class="bg-transparent border-0 outline-none font-mono text-xs text-on-surface w-full placeholder:text-outline"
+          class="bg-transparent border-0 font-mono text-xs text-on-surface w-full placeholder:text-outline"
         />
         <span class="font-mono text-[10px] text-outline bg-surface-container px-1.5 py-0.5 rounded">
           /
@@ -658,12 +747,12 @@
       <!-- OWASP Classification & Sort Dropdowns -->
       <div class="flex items-center gap-2.5">
         <div
-          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high"
+          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high focus-ring-within"
         >
           <span class="text-outline">Category:</span>
           <select
             bind:value={selectedCategory}
-            class="bg-transparent border-0 outline-none text-on-surface font-mono text-xs cursor-pointer"
+            class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
           >
             <option value="all">All</option>
             {#each CATEGORY_OPTIONS as category}
@@ -672,12 +761,12 @@
           </select>
         </div>
         <div
-          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high"
+          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high focus-ring-within"
         >
           <span class="text-outline">Sort:</span>
           <select
             bind:value={sortFindingsBy}
-            class="bg-transparent border-0 outline-none text-on-surface font-mono text-xs cursor-pointer"
+            class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
           >
             <option value="severity">Severity</option>
             <option value="title">Title</option>

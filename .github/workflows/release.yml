@@ -180,7 +180,13 @@ jobs:
           set -euo pipefail
           git config --global --add safe.directory '*'
           cd packaging/aur/vuln-radar-bin
-          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" PKGBUILD
+          awk -v ver="$VERSION" '
+            BEGIN { updated = 0 }
+            /^pkgver=/ { print "pkgver=" ver; updated = 1; next }
+            { print }
+            END { if (!updated) exit 1 }
+          ' PKGBUILD > PKGBUILD.tmp
+          mv PKGBUILD.tmp PKGBUILD
           updpkgsums
           grep -qx "sha256sums_x86_64=('${EXPECTED_SHA256}')" PKGBUILD
           if grep -q "'SKIP'" PKGBUILD; then

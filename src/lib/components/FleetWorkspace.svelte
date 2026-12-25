@@ -6,16 +6,12 @@
     Loader2,
     CheckCircle2,
     AlertOctagon,
-    AlertTriangle,
     ArrowRight,
     ArrowLeft,
-    ExternalLink,
     Copy,
     Check,
     RotateCw,
     Globe,
-    Shield,
-    Terminal,
     Sliders,
     Sparkles,
     Trash2,
@@ -178,8 +174,8 @@
           </span>
         </div>
         <p class="text-xs text-outline font-mono mt-0.5">
-          Orchestrate sequential vulnerability reconnaissance across multiple web domains and
-          services
+          Orchestrate bounded concurrent vulnerability reconnaissance across multiple web domains
+          and services
         </p>
       </div>
     </div>
@@ -222,8 +218,8 @@
             </span>
           </h3>
           <p class="text-[11px] text-outline font-mono mt-0.5">
-            Enter one domain or URL per line. Audits are processed sequentially to avoid socket
-            exhaustion.
+            Enter one domain or URL per line. Up to 4 audits run concurrently to speed up fleet
+            scans while avoiding socket exhaustion.
           </p>
         </div>
 
@@ -257,7 +253,7 @@
           bind:value={rawUrls}
           disabled={isRunning}
           placeholder="https://example.com&#10;https://api.example.com&#10;https://staging.internal.net"
-          class="w-full p-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none leading-relaxed resize-y min-h-[110px]"
+          class="w-full p-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline leading-relaxed resize-y min-h-[110px]"
         ></textarea>
       </div>
 
