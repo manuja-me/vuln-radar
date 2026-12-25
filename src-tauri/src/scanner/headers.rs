@@ -72,8 +72,14 @@ pub fn analyze_headers(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     // 1. Content-Security-Policy (CSP)
-    if let Some(csp_val) = headers.get("content-security-policy").and_then(|h| h.to_str().ok()) {
-        if csp_val.contains("'unsafe-inline'") && !csp_val.contains("'nonce-") && !csp_val.contains("'sha256-") {
+    if let Some(csp_val) = headers
+        .get("content-security-policy")
+        .and_then(|h| h.to_str().ok())
+    {
+        if csp_val.contains("'unsafe-inline'")
+            && !csp_val.contains("'nonce-")
+            && !csp_val.contains("'sha256-")
+        {
             findings.push(
                 sec_finding(
                     "csp-unsafe-inline",
@@ -129,7 +135,10 @@ pub fn analyze_headers(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
 
     // 2. Strict-Transport-Security (HSTS)
     if is_https {
-        if let Some(hsts_val) = headers.get("strict-transport-security").and_then(|h| h.to_str().ok()) {
+        if let Some(hsts_val) = headers
+            .get("strict-transport-security")
+            .and_then(|h| h.to_str().ok())
+        {
             let mut max_age = 0u64;
             for part in hsts_val.split(';') {
                 let trimmed = part.trim();
@@ -203,7 +212,10 @@ pub fn analyze_headers(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
     }
 
     // 4. X-Content-Type-Options
-    if let Some(xcto) = headers.get("x-content-type-options").and_then(|h| h.to_str().ok()) {
+    if let Some(xcto) = headers
+        .get("x-content-type-options")
+        .and_then(|h| h.to_str().ok())
+    {
         if xcto.trim().to_lowercase() != "nosniff" {
             findings.push(
                 sec_finding(
@@ -300,7 +312,10 @@ pub fn analyze_headers(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
         ));
     }
 
-    if let Some(asp_ver) = headers.get("x-aspnet-version").and_then(|h| h.to_str().ok()) {
+    if let Some(asp_ver) = headers
+        .get("x-aspnet-version")
+        .and_then(|h| h.to_str().ok())
+    {
         findings.push(info_finding(
             "aspnet-version-disclosure",
             "ASP.NET Version Disclosed in Headers",
@@ -313,7 +328,10 @@ pub fn analyze_headers(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
     }
 
     // 8. CORS Wildcard & Null Origin Checks
-    if let Some(cors_origin) = headers.get("access-control-allow-origin").and_then(|h| h.to_str().ok()) {
+    if let Some(cors_origin) = headers
+        .get("access-control-allow-origin")
+        .and_then(|h| h.to_str().ok())
+    {
         if cors_origin == "*" {
             let allow_creds = headers
                 .get("access-control-allow-credentials")

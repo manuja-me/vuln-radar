@@ -17,7 +17,10 @@ pub fn parse_port_input(input: &str) -> Vec<u16> {
         }
 
         if let Some((start_str, end_str)) = trimmed.split_once('-') {
-            if let (Ok(start), Ok(end)) = (start_str.trim().parse::<u16>(), end_str.trim().parse::<u16>()) {
+            if let (Ok(start), Ok(end)) = (
+                start_str.trim().parse::<u16>(),
+                end_str.trim().parse::<u16>(),
+            ) {
                 let min_p = start.min(end);
                 let max_p = start.max(end);
                 for p in min_p..=max_p {
@@ -49,16 +52,15 @@ pub fn get_preset_ports(profile: &str, custom_input: Option<&str>) -> Vec<u16> {
             6379, 8080, 8443,
         ],
         "databases" => vec![
-            1433, 1521, 2375, 2376, 3306, 5432, 6379, 8086, 9200, 9300, 11211, 27017, 27018,
-            28017,
+            1433, 1521, 2375, 2376, 3306, 5432, 6379, 8086, 9200, 9300, 11211, 27017, 27018, 28017,
         ],
         "top100" => vec![
             20, 21, 22, 23, 25, 53, 67, 68, 69, 80, 110, 111, 123, 135, 137, 138, 139, 143, 161,
-            162, 179, 389, 443, 445, 465, 514, 515, 587, 636, 873, 902, 993, 995, 1025, 1080,
-            1194, 1433, 1434, 1521, 1723, 2049, 2082, 2083, 2086, 2087, 2181, 2222, 2375, 2376,
-            2483, 2484, 3000, 3128, 3306, 3389, 3690, 4000, 4443, 5000, 5001, 5432, 5672, 5900,
-            5985, 5986, 6379, 6667, 7000, 7001, 8000, 8008, 8080, 8081, 8086, 8088, 8443, 8888,
-            9000, 9090, 9200, 9300, 9418, 9999, 10000, 11211, 27017, 27018, 28017,
+            162, 179, 389, 443, 445, 465, 514, 515, 587, 636, 873, 902, 993, 995, 1025, 1080, 1194,
+            1433, 1434, 1521, 1723, 2049, 2082, 2083, 2086, 2087, 2181, 2222, 2375, 2376, 2483,
+            2484, 3000, 3128, 3306, 3389, 3690, 4000, 4443, 5000, 5001, 5432, 5672, 5900, 5985,
+            5986, 6379, 6667, 7000, 7001, 8000, 8008, 8080, 8081, 8086, 8088, 8443, 8888, 9000,
+            9090, 9200, 9300, 9418, 9999, 10000, 11211, 27017, 27018, 28017,
         ],
         "custom" => custom_input
             .map(parse_port_input)
@@ -80,7 +82,11 @@ pub struct PortMetadata {
 pub fn get_port_metadata(port: u16) -> PortMetadata {
     let (service, description, is_risky) = match port {
         20 => ("FTP-DATA", "File Transfer Protocol (Data Channel)", false),
-        21 => ("FTP", "File Transfer Protocol (Cleartext authentication)", true),
+        21 => (
+            "FTP",
+            "File Transfer Protocol (Cleartext authentication)",
+            true,
+        ),
         22 => ("SSH", "Secure Shell Remote Administration", false),
         23 => ("Telnet", "Unencrypted legacy remote terminal access", true),
         25 => ("SMTP", "Simple Mail Transfer Protocol", false),
@@ -93,12 +99,24 @@ pub fn get_port_metadata(port: u16) -> PortMetadata {
         123 => ("NTP", "Network Time Protocol", false),
         135 => ("MSRPC", "Microsoft Windows RPC Endpoint Mapper", true),
         137 | 138 => ("NetBIOS", "NetBIOS Name & Datagram Service", true),
-        139 => ("NetBIOS-SSN", "NetBIOS Session Service (SMB over NetBIOS)", true),
+        139 => (
+            "NetBIOS-SSN",
+            "NetBIOS Session Service (SMB over NetBIOS)",
+            true,
+        ),
         143 => ("IMAP", "Internet Message Access Protocol (Cleartext)", true),
         161 | 162 => ("SNMP", "Simple Network Management Protocol", true),
-        389 => ("LDAP", "Lightweight Directory Access Protocol (Cleartext)", true),
+        389 => (
+            "LDAP",
+            "Lightweight Directory Access Protocol (Cleartext)",
+            true,
+        ),
         443 => ("HTTPS", "HTTP over TLS/SSL Secure Web Server", false),
-        445 => ("SMB", "Microsoft-DS Active Directory / SMB File Sharing", true),
+        445 => (
+            "SMB",
+            "Microsoft-DS Active Directory / SMB File Sharing",
+            true,
+        ),
         465 => ("SMTPS", "Secure SMTP over TLS", false),
         587 => ("SMTP-Submission", "Mail Message Submission Protocol", false),
         636 => ("LDAPS", "Secure LDAP over TLS", false),
@@ -113,33 +131,69 @@ pub fn get_port_metadata(port: u16) -> PortMetadata {
         2082 | 2083 => ("cPanel", "cPanel Web Management Interface", false),
         2086 | 2087 => ("WHM", "WebHost Manager Interface", true),
         2181 => ("ZooKeeper", "Apache ZooKeeper Coordination Service", true),
-        2375 | 2376 => ("Docker", "Docker Daemon REST API (Unauthenticated/TLS)", true),
-        3000 => ("Node.js/Dev", "Node.js / React / Next.js Development Server", false),
+        2375 | 2376 => (
+            "Docker",
+            "Docker Daemon REST API (Unauthenticated/TLS)",
+            true,
+        ),
+        3000 => (
+            "Node.js/Dev",
+            "Node.js / React / Next.js Development Server",
+            false,
+        ),
         3128 => ("Squid", "Squid HTTP Proxy Caching Server", true),
         3306 => ("MySQL", "MySQL / MariaDB Relational Database", true),
         3389 => ("RDP", "Microsoft Remote Desktop Protocol", true),
-        5000 => ("Flask/Dev", "Python Flask / Docker Registry / Dev Server", false),
+        5000 => (
+            "Flask/Dev",
+            "Python Flask / Docker Registry / Dev Server",
+            false,
+        ),
         5432 => ("PostgreSQL", "PostgreSQL Relational Database Engine", true),
         5672 => ("RabbitMQ", "RabbitMQ AMQP Message Broker", true),
         5900..=5905 => ("VNC", "Virtual Network Computing Remote Display", true),
         5985 | 5986 => ("WinRM", "Windows Remote Management (HTTP/HTTPS)", true),
         6379 => ("Redis", "Redis In-Memory Key-Value Data Store", true),
-        7000 | 7001 => ("Cassandra", "Apache Cassandra Cluster / Storage Service", true),
+        7000 | 7001 => (
+            "Cassandra",
+            "Apache Cassandra Cluster / Storage Service",
+            true,
+        ),
         8000 => ("HTTP-Alt", "Alternate HTTP / Django / Python Server", false),
-        8080 => ("HTTP-Proxy", "HTTP Alternate / Apache Tomcat / Spring Boot", false),
+        8080 => (
+            "HTTP-Proxy",
+            "HTTP Alternate / Apache Tomcat / Spring Boot",
+            false,
+        ),
         8081 => ("HTTP-Alt2", "Alternate HTTP Application Server", false),
         8086 => ("InfluxDB", "InfluxDB Time Series Database HTTP API", true),
         8443 => ("HTTPS-Alt", "Alternate HTTPS SSL/TLS Web Service", false),
-        8888 => ("Jupyter/Admin", "Jupyter Notebook / Web Administration Console", false),
-        9000 => ("Portainer/PHP", "Portainer Docker Management / PHP-FPM / MinIO", true),
+        8888 => (
+            "Jupyter/Admin",
+            "Jupyter Notebook / Web Administration Console",
+            false,
+        ),
+        9000 => (
+            "Portainer/PHP",
+            "Portainer Docker Management / PHP-FPM / MinIO",
+            true,
+        ),
         9090 => ("Prometheus", "Prometheus Monitoring Metrics Server", false),
-        9200 | 9300 => ("Elasticsearch", "Elasticsearch REST API / Cluster Node Communication", true),
+        9200 | 9300 => (
+            "Elasticsearch",
+            "Elasticsearch REST API / Cluster Node Communication",
+            true,
+        ),
         11211 => ("Memcached", "Memcached In-Memory Distributed Cache", true),
         27017 | 27018 => ("MongoDB", "MongoDB NoSQL Database Server", true),
         28017 => ("MongoDB-Web", "MongoDB Legacy Web Status Interface", true),
         _ => ("Unknown", "Custom or unmapped TCP network service", false),
     };
-    PortMetadata { service, description, is_risky }
+    PortMetadata {
+        service,
+        description,
+        is_risky,
+    }
 }
 
 /// Attempt to grab lightweight service banner from open TCP stream
@@ -213,13 +267,14 @@ pub async fn audit_ports(
     }
 
     // 1. Resolve host to IP address
-    let socket_addrs: Vec<SocketAddr> = match tokio::net::lookup_host(format!("{}:80", clean_host)).await {
-        Ok(iter) => iter.collect(),
-        Err(_) => match tokio::net::lookup_host(format!("{}:443", clean_host)).await {
+    let socket_addrs: Vec<SocketAddr> =
+        match tokio::net::lookup_host(format!("{}:80", clean_host)).await {
             Ok(iter) => iter.collect(),
-            Err(_) => Vec::new(),
-        },
-    };
+            Err(_) => match tokio::net::lookup_host(format!("{}:443", clean_host)).await {
+                Ok(iter) => iter.collect(),
+                Err(_) => Vec::new(),
+            },
+        };
 
     if socket_addrs.is_empty() {
         report.scan_duration_ms = start_time.elapsed().as_millis() as u64;

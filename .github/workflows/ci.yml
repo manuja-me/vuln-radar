@@ -19,17 +19,33 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
+          cache: "npm"
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Install dependencies
         run: npm ci || npm install
 
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Prettier format check
+        run: npm run format:check
+
       - name: Build frontend
         run: npm run build
 
+      - name: Cargo Format Check
+        run: cargo fmt --check
+        working-directory: ./src-tauri
+
       - name: Cargo Check
         run: cargo check
+        working-directory: ./src-tauri
+
+      - name: Cargo Clippy
+        run: cargo clippy -- -D warnings
         working-directory: ./src-tauri

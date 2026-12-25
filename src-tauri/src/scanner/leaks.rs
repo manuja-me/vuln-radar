@@ -4,18 +4,24 @@ use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
 static FORM_SELECTOR: LazyLock<Selector> = LazyLock::new(|| Selector::parse("form").unwrap());
-static PASSWORD_SELECTOR: LazyLock<Selector> = LazyLock::new(|| Selector::parse("input[type=\"password\"]").unwrap());
+static PASSWORD_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("input[type=\"password\"]").unwrap());
 static MIXED_SELECTOR: LazyLock<Selector> = LazyLock::new(|| {
-    Selector::parse("script[src^=\"http://\"], link[href^=\"http://\"], iframe[src^=\"http://\"]").unwrap()
+    Selector::parse("script[src^=\"http://\"], link[href^=\"http://\"], iframe[src^=\"http://\"]")
+        .unwrap()
 });
 
 static COMMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<!--([\s\S]*?)-->").unwrap());
 
 static AWS_KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"AKIA[0-9A-Z]{16}").unwrap());
-static GCP_KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"AIza[0-9A-Za-z-_]{35}").unwrap());
-static SLACK_TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"xox[baprs]-[0-9a-zA-Z]{10,48}").unwrap());
-static GITHUB_PAT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"gh[pousr]_[0-9a-zA-Z]{36,255}").unwrap());
-static RSA_KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-----BEGIN (?:RSA|EC|OPENSSH)? ?PRIVATE KEY-----").unwrap());
+static GCP_KEY_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"AIza[0-9A-Za-z-_]{35}").unwrap());
+static SLACK_TOKEN_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"xox[baprs]-[0-9a-zA-Z]{10,48}").unwrap());
+static GITHUB_PAT_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"gh[pousr]_[0-9a-zA-Z]{36,255}").unwrap());
+static RSA_KEY_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"-----BEGIN (?:RSA|EC|OPENSSH)? ?PRIVATE KEY-----").unwrap());
 
 struct SecretPattern {
     name: &'static str,
@@ -100,7 +106,12 @@ pub fn analyze_leaks(document: &Html, html_content: &str, is_https: bool) -> Vec
     if is_https {
         let mixed_resources: Vec<String> = document
             .select(&MIXED_SELECTOR)
-            .filter_map(|el| el.value().attr("src").or_else(|| el.value().attr("href")).map(String::from))
+            .filter_map(|el| {
+                el.value()
+                    .attr("src")
+                    .or_else(|| el.value().attr("href"))
+                    .map(String::from)
+            })
             .collect();
 
         if !mixed_resources.is_empty() {
@@ -127,7 +138,11 @@ pub fn analyze_leaks(document: &Html, html_content: &str, is_https: bool) -> Vec
         if let Some(mat) = re.find(html_content) {
             let matched_text = mat.as_str();
             let masked = if matched_text.len() > 8 {
-                format!("{}...{}", &matched_text[..4], &matched_text[matched_text.len() - 4..])
+                format!(
+                    "{}...{}",
+                    &matched_text[..4],
+                    &matched_text[matched_text.len() - 4..]
+                )
             } else {
                 "***".to_string()
             };
@@ -150,7 +165,17 @@ pub fn analyze_leaks(document: &Html, html_content: &str, is_https: bool) -> Vec
     }
 
     // 4. Sensitive Information in HTML Comments
-    let sensitive_keywords = ["password", "secret", "internal api", "todo: fix security", "admin login", "db_pass", "mysql://", "postgres://", "mongodb://"];
+    let sensitive_keywords = [
+        "password",
+        "secret",
+        "internal api",
+        "todo: fix security",
+        "admin login",
+        "db_pass",
+        "mysql://",
+        "postgres://",
+        "mongodb://",
+    ];
 
     for caps in COMMENT_REGEX.captures_iter(html_content) {
         if let Some(comment_match) = caps.get(1) {

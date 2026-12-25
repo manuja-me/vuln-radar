@@ -72,7 +72,9 @@
         activeUpdate = update;
         newVersion = update.version;
         releaseDate = update.date ? new Date(update.date).toLocaleDateString() : "";
-        releaseNotes = update.body || "A new version of VulnRadar is available with security enhancements and bug fixes.";
+        releaseNotes =
+          update.body ||
+          "A new version of VulnRadar is available with security enhancements and bug fixes.";
         phase = "available";
         isOpen = true;
         onUpdateStatusChange?.(true, update.version);
@@ -123,7 +125,8 @@
       phase = "ready_to_restart";
     } catch (err: unknown) {
       console.error("Download or install error:", err);
-      errorMessage = err instanceof Error ? err.message : "Failed to download and verify update installer.";
+      errorMessage =
+        err instanceof Error ? err.message : "Failed to download and verify update installer.";
       phase = "error";
     }
   }
@@ -178,17 +181,25 @@
       class="bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] rounded-none w-full max-w-lg shadow-2xl overflow-hidden flex flex-col my-auto"
     >
       <!-- Header -->
-      <div class="px-5 py-4 border-b border-[var(--color-hairline)] flex items-center justify-between bg-[var(--color-canvas)]">
+      <div
+        class="px-5 py-4 border-b border-[var(--color-hairline)] flex items-center justify-between bg-[var(--color-canvas)]"
+      >
         <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+          <div
+            class="w-8 h-8 rounded bg-primary/10 border border-primary/20 flex items-center justify-center text-primary"
+          >
             <Sparkles class="w-4 h-4" />
           </div>
           <div>
-            <h3 class="font-mono text-xs font-black uppercase tracking-wider text-[var(--color-text-strong)]">
+            <h3
+              class="font-mono text-xs font-black uppercase tracking-wider text-[var(--color-text-strong)]"
+            >
               VulnRadar Software Update
             </h3>
             <p class="text-[11px] font-mono text-[var(--color-text-muted)]">
-              Current Version: <span class="text-[var(--color-text-strong)]">v{currentVersion}</span>
+              Current Version: <span class="text-[var(--color-text-strong)]">
+                v{currentVersion}
+              </span>
             </p>
           </div>
         </div>
@@ -217,10 +228,11 @@
               Checking cryptographic manifest and signatures
             </p>
           </div>
-
         {:else if phase === "up_to_date"}
           <div class="flex flex-col items-center justify-center py-6 text-center gap-3">
-            <div class="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+            <div
+              class="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400"
+            >
               <CheckCircle2 class="w-6 h-6" />
             </div>
             <div>
@@ -232,10 +244,11 @@
               </p>
             </div>
           </div>
-
         {:else if phase === "available"}
           <div class="flex flex-col gap-3.5">
-            <div class="flex items-start justify-between bg-primary/5 border border-primary/20 p-3 rounded">
+            <div
+              class="flex items-start justify-between bg-primary/5 border border-primary/20 p-3 rounded"
+            >
               <div class="flex items-center gap-2.5">
                 <ArrowUpCircle class="w-5 h-5 text-primary shrink-0" />
                 <div>
@@ -243,38 +256,49 @@
                     New Release Available: v{newVersion}
                   </span>
                   {#if releaseDate}
-                    <p class="text-[10px] font-mono text-[var(--color-text-muted)]">Released on {releaseDate}</p>
+                    <p class="text-[10px] font-mono text-[var(--color-text-muted)]">
+                      Released on {releaseDate}
+                    </p>
                   {/if}
                 </div>
               </div>
-              <span class="px-2 py-0.5 text-[10px] font-mono font-bold bg-primary text-black rounded uppercase">
+              <span
+                class="px-2 py-0.5 text-[10px] font-mono font-bold bg-primary text-black rounded uppercase"
+              >
                 New
               </span>
             </div>
 
             <!-- Release Notes Snippet -->
             <div class="flex flex-col gap-1.5">
-              <span class="font-mono text-[10px] uppercase font-bold text-[var(--color-text-muted)] tracking-wider">
+              <span
+                class="font-mono text-[10px] uppercase font-bold text-[var(--color-text-muted)] tracking-wider"
+              >
                 Release Information
               </span>
-              <div class="p-3 bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded max-h-36 overflow-y-auto text-xs font-mono whitespace-pre-wrap leading-relaxed text-[var(--color-text-body)]">
+              <div
+                class="p-3 bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded max-h-36 overflow-y-auto text-xs font-mono whitespace-pre-wrap leading-relaxed text-[var(--color-text-body)]"
+              >
                 {releaseNotes}
               </div>
             </div>
 
-            <div class="flex items-center gap-2 text-[11px] font-mono text-[var(--color-text-muted)]">
+            <div
+              class="flex items-center gap-2 text-[11px] font-mono text-[var(--color-text-muted)]"
+            >
               <ShieldCheck class="w-4 h-4 text-emerald-400 shrink-0" />
               <span>Signed with Minisign Ed25519 cryptographic signature.</span>
             </div>
           </div>
-
         {:else if phase === "downloading" || phase === "installing"}
           <div class="flex flex-col gap-4 py-2">
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2">
                 <Loader2 class="w-4 h-4 text-primary animate-spin" />
                 <span class="font-mono text-xs font-bold text-[var(--color-text-strong)]">
-                  {phase === "installing" ? "Verifying signature and applying update..." : `Downloading VulnRadar v${newVersion}...`}
+                  {phase === "installing"
+                    ? "Verifying signature and applying update..."
+                    : `Downloading VulnRadar v${newVersion}...`}
                 </span>
               </div>
               <span class="font-mono text-xs text-primary font-bold">
@@ -283,24 +307,36 @@
             </div>
 
             <!-- Progress Bar -->
-            <div class="w-full bg-[var(--color-canvas)] border border-[var(--color-hairline)] h-3 rounded overflow-hidden p-0.5">
+            <div
+              class="w-full bg-[var(--color-canvas)] border border-[var(--color-hairline)] h-3 rounded overflow-hidden p-0.5"
+            >
               <div
-                class="bg-primary h-full transition-all duration-200 ease-out rounded-xs {phase === 'installing' ? 'animate-pulse' : ''}"
+                class="bg-primary h-full transition-all duration-200 ease-out rounded-xs {phase ===
+                'installing'
+                  ? 'animate-pulse'
+                  : ''}"
                 style="width: {phase === 'installing' ? 100 : progressPercent}%"
               ></div>
             </div>
 
-            <div class="flex justify-between items-center text-[10px] font-mono text-[var(--color-text-muted)]">
-              <span>{phase === "installing" ? "Writing verified binaries..." : "Streaming package over secure HTTPS"}</span>
+            <div
+              class="flex justify-between items-center text-[10px] font-mono text-[var(--color-text-muted)]"
+            >
+              <span>
+                {phase === "installing"
+                  ? "Writing verified binaries..."
+                  : "Streaming package over secure HTTPS"}
+              </span>
               {#if totalBytes > 0 && phase === "downloading"}
                 <span>{formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}</span>
               {/if}
             </div>
           </div>
-
         {:else if phase === "ready_to_restart"}
           <div class="flex flex-col items-center justify-center py-4 text-center gap-3">
-            <div class="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+            <div
+              class="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400"
+            >
               <CheckCircle2 class="w-6 h-6" />
             </div>
             <div>
@@ -308,18 +344,22 @@
                 Update Ready to Apply!
               </h4>
               <p class="text-xs font-mono text-[var(--color-text-muted)] mt-1">
-                VulnRadar v{newVersion} was verified and installed. Relaunch now to start using the new version.
+                VulnRadar v{newVersion} was verified and installed. Relaunch now to start using the new
+                version.
               </p>
             </div>
           </div>
-
         {:else if phase === "error"}
-          <div class="flex flex-col gap-3 bg-red-500/10 border border-red-500/20 p-4 rounded text-left">
+          <div
+            class="flex flex-col gap-3 bg-red-500/10 border border-red-500/20 p-4 rounded text-left"
+          >
             <div class="flex items-center gap-2 text-red-400">
               <AlertCircle class="w-4 h-4 shrink-0" />
               <span class="font-mono text-xs font-bold">Update Check or Installation Failed</span>
             </div>
-            <p class="text-[11px] font-mono text-[var(--color-text-muted)] break-all leading-normal">
+            <p
+              class="text-[11px] font-mono text-[var(--color-text-muted)] break-all leading-normal"
+            >
               {errorMessage || "Unable to reach update server or verify signature."}
             </p>
           </div>
@@ -327,7 +367,9 @@
       </div>
 
       <!-- Footer Buttons -->
-      <div class="px-5 py-3.5 border-t border-[var(--color-hairline)] bg-[var(--color-canvas)] flex items-center justify-between">
+      <div
+        class="px-5 py-3.5 border-t border-[var(--color-hairline)] bg-[var(--color-canvas)] flex items-center justify-between"
+      >
         <a
           href="https://github.com/manuja-me/vuln-radar/releases"
           target="_blank"
@@ -355,7 +397,6 @@
               <Download class="w-3.5 h-3.5" />
               <span>Download & Install</span>
             </button>
-
           {:else if phase === "ready_to_restart"}
             <button
               type="button"
@@ -365,7 +406,6 @@
               <RotateCw class="w-3.5 h-3.5" />
               <span>Restart VulnRadar</span>
             </button>
-
           {:else if phase === "error"}
             <button
               type="button"
@@ -382,7 +422,6 @@
             >
               Done
             </button>
-
           {:else if phase === "up_to_date"}
             <button
               type="button"

@@ -20,18 +20,29 @@ use url::Url;
 fn is_local_or_private(host: &str) -> bool {
     let h = host.to_lowercase();
     let hostname = h.split(':').next().unwrap_or(&h);
-    if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "0.0.0.0" || hostname == "::1"
-        || hostname.ends_with(".local") || hostname.ends_with(".internal") || hostname.ends_with(".lan")
-        || hostname.starts_with("192.168.") || hostname.starts_with("10.") {
+    if hostname == "localhost"
+        || hostname == "127.0.0.1"
+        || hostname == "0.0.0.0"
+        || hostname == "::1"
+        || hostname.ends_with(".local")
+        || hostname.ends_with(".internal")
+        || hostname.ends_with(".lan")
+        || hostname.starts_with("192.168.")
+        || hostname.starts_with("10.")
+    {
         return true;
     }
-    hostname.strip_prefix("172.")
+    hostname
+        .strip_prefix("172.")
         .and_then(|r| r.split('.').next())
         .and_then(|s| s.parse::<u8>().ok())
         .is_some_and(|b| (16..=31).contains(&b))
 }
 
-pub async fn run_scan(target_url: &str, options: Option<ScanOptions>) -> Result<ScanReport, String> {
+pub async fn run_scan(
+    target_url: &str,
+    options: Option<ScanOptions>,
+) -> Result<ScanReport, String> {
     let opts = options.unwrap_or_default();
     let trimmed = target_url.trim();
 
@@ -51,12 +62,16 @@ pub async fn run_scan(target_url: &str, options: Option<ScanOptions>) -> Result<
         candidate_url = format!("{}://{}", scheme, trimmed);
     }
 
-    let mut parsed_url = Url::parse(&candidate_url).map_err(|e| format!("Invalid URL format: {}", e))?;
-    
+    let mut parsed_url =
+        Url::parse(&candidate_url).map_err(|e| format!("Invalid URL format: {}", e))?;
+
     // Strict URL scheme restriction - only HTTP and HTTPS are permitted
     let mut scheme = parsed_url.scheme().to_string();
     if scheme != "http" && scheme != "https" {
-        return Err(format!("Unsupported URL scheme '{}'. Only HTTP and HTTPS are permitted.", scheme));
+        return Err(format!(
+            "Unsupported URL scheme '{}'. Only HTTP and HTTPS are permitted.",
+            scheme
+        ));
     }
 
     let mut is_https = scheme == "https";
@@ -109,7 +124,10 @@ pub async fn run_scan(target_url: &str, options: Option<ScanOptions>) -> Result<
                         )
                     })?
                 } else {
-                    return Err(format!("Failed to connect to target {}: {}", candidate_url, err));
+                    return Err(format!(
+                        "Failed to connect to target {}: {}",
+                        candidate_url, err
+                    ));
                 }
             } else {
                 return Err(format!(
@@ -125,11 +143,18 @@ pub async fn run_scan(target_url: &str, options: Option<ScanOptions>) -> Result<
 
     // 3. Extract headers and body
     let resp_headers = response.headers().clone();
-    let server_info = resp_headers.get("server").and_then(|h| h.to_str().ok()).map(|s| s.to_string());
+    let server_info = resp_headers
+        .get("server")
+        .and_then(|h| h.to_str().ok())
+        .map(|s| s.to_string());
 
     let response_headers_list: Vec<(String, String)> = resp_headers
         .iter()
-        .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str().to_string(), s.to_string())))
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|s| (k.as_str().to_string(), s.to_string()))
+        })
         .collect();
 
     // Protect against OOM / decompression bombs (Cap HTML body parsing to 5MB, hard stream cap at 10MB)
@@ -164,11 +189,43 @@ pub async fn run_scan(target_url: &str, options: Option<ScanOptions>) -> Result<
 
     // Passive CDN / WAF Edge Detection
     let cdn_signatures: [(&str, bool, &str); 5] = [
-        ("Cloudflare", resp_headers.contains_key("cf-ray") || server_info.as_deref().unwrap_or("").to_lowercase().contains("cloudflare"), "WAF/CDN: Cloudflare"),
-        ("CloudFront", resp_headers.contains_key("x-amz-cf-id") || resp_headers.get("via").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase().contains("cloudfront"), "CDN: AWS CloudFront"),
-        ("Fastly", resp_headers.contains_key("x-fastly-request-id") || resp_headers.contains_key("fastly-restarts"), "CDN: Fastly"),
-        ("Akamai", resp_headers.contains_key("x-akamai-transformed"), "CDN: Akamai"),
-        ("Varnish", resp_headers.contains_key("x-varnish"), "Cache: Varnish"),
+        (
+            "Cloudflare",
+            resp_headers.contains_key("cf-ray")
+                || server_info
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains("cloudflare"),
+            "WAF/CDN: Cloudflare",
+        ),
+        (
+            "CloudFront",
+            resp_headers.contains_key("x-amz-cf-id")
+                || resp_headers
+                    .get("via")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains("cloudfront"),
+            "CDN: AWS CloudFront",
+        ),
+        (
+            "Fastly",
+            resp_headers.contains_key("x-fastly-request-id")
+                || resp_headers.contains_key("fastly-restarts"),
+            "CDN: Fastly",
+        ),
+        (
+            "Akamai",
+            resp_headers.contains_key("x-akamai-transformed"),
+            "CDN: Akamai",
+        ),
+        (
+            "Varnish",
+            resp_headers.contains_key("x-varnish"),
+            "Cache: Varnish",
+        ),
     ];
     for (name, matched, label) in cdn_signatures {
         if matched && !detected_tech.iter().any(|t| t.contains(name)) {
@@ -217,31 +274,46 @@ pub async fn run_scan(target_url: &str, options: Option<ScanOptions>) -> Result<
         }
     };
 
-    let custom_paths_slice = opts.wordlist_config.as_ref().map(|wc| wc.custom_paths.as_slice());
-    let endpoints_fut = async {
-        endpoints::audit_endpoints(&client, &parsed_url, custom_paths_slice).await
-    };
+    let custom_paths_slice = opts
+        .wordlist_config
+        .as_ref()
+        .map(|wc| wc.custom_paths.as_slice());
+    let endpoints_fut =
+        async { endpoints::audit_endpoints(&client, &parsed_url, custom_paths_slice).await };
 
     let port_scan_enabled = opts.enable_port_scan.unwrap_or(true);
-    let port_profile = opts.port_scan_profile.clone().unwrap_or_else(|| "top20".to_string());
+    let port_profile = opts
+        .port_scan_profile
+        .clone()
+        .unwrap_or_else(|| "top20".to_string());
     let custom_ports_str = opts.custom_ports.clone();
     let port_timeout = opts.port_timeout_ms.or(Some(600));
 
     let ports_fut = async {
         if port_scan_enabled && !domain.is_empty() {
-            ports::audit_ports(&domain, &port_profile, custom_ports_str.as_deref(), port_timeout).await
+            ports::audit_ports(
+                &domain,
+                &port_profile,
+                custom_ports_str.as_deref(),
+                port_timeout,
+            )
+            .await
         } else {
             (Default::default(), Vec::new())
         }
     };
 
-    let rce_fut = async {
-        rce::audit_rce_risks(&client, &parsed_url, &resp_headers, &detected_tech).await
-    };
+    let rce_fut =
+        async { rce::audit_rce_risks(&client, &parsed_url, &resp_headers, &detected_tech).await };
 
     // Run async recon concurrently
-    let (subdomains_list, (dns_report, dns_findings), (endpoint_report, endpoint_findings), (port_report, port_findings), rce_findings) =
-        tokio::join!(subdomains_fut, dns_fut, endpoints_fut, ports_fut, rce_fut);
+    let (
+        subdomains_list,
+        (dns_report, dns_findings),
+        (endpoint_report, endpoint_findings),
+        (port_report, port_findings),
+        rce_findings,
+    ) = tokio::join!(subdomains_fut, dns_fut, endpoints_fut, ports_fut, rce_fut);
 
     all_findings.extend(dns_findings);
     all_findings.extend(endpoint_findings);
@@ -358,14 +430,8 @@ mod tests {
     #[test]
     fn test_rce_server_version_cves() {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            "server",
-            HeaderValue::from_static("Apache/2.4.49 (Unix)"),
-        );
-        headers.insert(
-            "x-powered-by",
-            HeaderValue::from_static("PHP/8.1.0-dev"),
-        );
+        headers.insert("server", HeaderValue::from_static("Apache/2.4.49 (Unix)"));
+        headers.insert("x-powered-by", HeaderValue::from_static("PHP/8.1.0-dev"));
         let mut findings = Vec::new();
         rce::audit_version_cves(&headers, &[], &mut findings);
         let ids: Vec<String> = findings.into_iter().map(|f| f.id).collect();
@@ -373,4 +439,3 @@ mod tests {
         assert!(ids.contains(&"rce-php-8-1-0-dev-backdoor".to_string()));
     }
 }
-

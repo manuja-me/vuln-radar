@@ -3,7 +3,10 @@
 
   let { severity, count = undefined }: { severity: Severity | "pass"; count?: number } = $props();
 
-  const config: Record<string, { border: string; bg: string; text: string; dot: string; label: string }> = {
+  const config: Record<
+    string,
+    { border: string; bg: string; text: string; dot: string; label: string }
+  > = {
     critical: {
       border: "border-red-500/40 dark:border-red-500/40",
       bg: "bg-red-500/5 dark:bg-red-950/30",
@@ -50,12 +53,17 @@
 </script>
 
 <span
-  class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-none border text-[10px] font-mono font-bold tracking-wider uppercase transition-colors {config[severity]?.border ?? config.info.border} {config[severity]?.bg ?? config.info.bg} {config[severity]?.text ?? config.info.text}"
+  class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-none border text-[10px] font-mono font-bold tracking-wider uppercase transition-colors {config[
+    severity
+  ]?.border ?? config.info.border} {config[severity]?.bg ?? config.info.bg} {config[severity]
+    ?.text ?? config.info.text}"
 >
   <span class="w-1.5 h-1.5 rounded-none {config[severity]?.dot ?? config.info.dot}"></span>
   <span>{config[severity]?.label ?? severity}</span>
   {#if count !== undefined}
-    <span class="ml-1 pl-1.5 border-l border-current/30 text-[10px] font-mono tabular-nums font-semibold">
+    <span
+      class="ml-1 pl-1.5 border-l border-current/30 text-[10px] font-mono tabular-nums font-semibold"
+    >
       {count}
     </span>
   {/if}

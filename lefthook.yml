@@ -1,0 +1,19 @@
+pre-commit:
+  parallel: true
+  commands:
+    eslint:
+      glob: "*.{js,mjs,cjs,ts,svelte}"
+      exclude: "(^|/)(src-tauri|packaging|specs|\\.specify)/"
+      run: npx eslint {staged_files}
+    prettier:
+      glob: "*.{js,mjs,cjs,ts,svelte,json,css,html,md,yml,yaml}"
+      exclude: "(^|/)(src-tauri|packaging|specs|\\.specify)/"
+      run: npx prettier --check --ignore-unknown {staged_files}
+    rust-fmt:
+      root: "src-tauri/"
+      glob: "*.rs"
+      run: cargo fmt --check
+    rust-clippy:
+      root: "src-tauri/"
+      glob: "*.rs"
+      run: cargo clippy -- -D warnings
