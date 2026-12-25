@@ -1,6 +1,15 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import type { ScanReport, ScanSummary, ScanOptions, MonitorTarget } from "$lib/types";
+  import {
+    TRIAGE_STATUS_LABELS,
+    type MonitorTarget,
+    type ScanOptions,
+    type ScanReport,
+    type ScanSummary,
+    type TriageChangePayload,
+    type TriageRule,
+    type TriageUpdateResult,
+  } from "$lib/types";
   import AppHeader from "$lib/components/AppHeader.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import AuditWorkspace from "$lib/components/AuditWorkspace.svelte";
@@ -24,6 +33,7 @@
   let report = $state<ScanReport | null>(null);
   let history = $state<ScanSummary[]>([]);
   let monitors = $state<MonitorTarget[]>([]);
+  let triageRules = $state<TriageRule[]>([]);
 
   // Scan Configuration - Default port scan enabled with Top 20
   let scanOptions = $state<ScanOptions>({
@@ -104,6 +114,12 @@
   async function loadMonitors() {
     try {
       monitors = await invokeTauri<MonitorTarget[]>("get_monitors");
+    } catch {}
+  }
+
+  async function loadTriageRules() {
+    try {
+      triageRules = await invokeTauri<TriageRule[]>("get_triage_rules");
     } catch {}
   }
 
@@ -203,6 +219,7 @@
     window.addEventListener("keydown", handleKeydown);
     loadHistory();
     loadMonitors();
+    loadTriageRules();
 
     let unlistenWatchdog: (() => void) | null = null;
     (async () => {
@@ -255,8 +272,11 @@
       if (res.findings.length === 0) {
         showToast("Audit completed: 0 security findings", "success");
       } else {
-        const crit = res.findings.filter((f) => f.severity === "critical").length;
-        const msg = `Audit completed: ${res.findings.length} findings (${crit} critical)`;
+        const activeCount = res.total_findings;
+        const suppressed = res.suppressed_count ?? 0;
+        const crit = res.critical_count;
+        const suppressedSuffix = suppressed > 0 ? `, ${suppressed} suppressed` : "";
+        const msg = `Audit completed: ${activeCount} active findings (${crit} critical${suppressedSuffix})`;
         showToast(msg, crit > 0 ? "error" : "success");
       }
     } catch (e: any) {
@@ -335,6 +355,58 @@
       showToast("Monitor status updated", "info");
     } catch {
       showToast("Failed to toggle monitor", "error");
+    }
+  }
+
+  async function handleTriageChange(payload: TriageChangePayload) {
+    const activeTargetUrl = report?.target_url || targetUrl;
+    if (!activeTargetUrl) {
+      showToast("No target host available for triage rule", "error");
+      return;
+    }
+
+    try {
+      const res = await invokeTauri<TriageUpdateResult>("set_finding_triage", {
+        scanId: report?.id ?? null,
+        targetUrl: activeTargetUrl,
+        findingId: payload.findingId,
+        scope: payload.scope,
+        status: payload.status,
+        note: payload.note || null,
+        evidenceMatch: payload.evidenceMatch || null,
+      });
+
+      if (res.report) {
+        report = res.report;
+      }
+      await Promise.all([loadTriageRules(), loadHistory()]);
+      showToast(
+        payload.status === "open"
+          ? "Finding restored to Open and score recalculated"
+          : `Saved ${TRIAGE_STATUS_LABELS[payload.status]} rule (${payload.scope === "global" ? "all hosts" : "this host"})`,
+        "success"
+      );
+    } catch (e: any) {
+      const errStr = typeof e === "string" ? e : e?.message || "Failed to save triage rule";
+      showToast(errStr, "error");
+    }
+  }
+
+  async function handleDeleteTriageRule(ruleId: string) {
+    try {
+      const updatedReport = await invokeTauri<ScanReport | null>("delete_triage_rule", {
+        id: ruleId,
+        scanId: report?.id ?? null,
+      });
+
+      if (updatedReport) {
+        report = updatedReport;
+      }
+      await Promise.all([loadTriageRules(), loadHistory()]);
+      showToast("Triage rule removed and score recalculated", "info");
+    } catch (e: any) {
+      const errStr = typeof e === "string" ? e : e?.message || "Failed to delete triage rule";
+      showToast(errStr, "error");
     }
   }
 
@@ -433,10 +505,13 @@
           {isScanning}
           {scanError}
           bind:scanOptions
+          {triageRules}
           onScan={(url) => {
             if (url) targetUrl = url;
             handleScan(url);
           }}
+          onTriageChange={handleTriageChange}
+          onDeleteTriageRule={handleDeleteTriageRule}
           onDismissError={() => (scanError = null)}
           onRetryScan={() => handleScan()}
           onOpenExecutiveReport={() => {
@@ -579,7 +654,10 @@
       {/if}
       {#if report}
         <span class="text-outline">/</span>
-        <span class="text-outline">{report.findings.length} findings</span>
+        <span class="text-outline">
+          {report.total_findings} active{#if report.suppressed_count}
+            ({report.suppressed_count} suppressed){/if}
+        </span>
         <span class="text-outline">/</span>
         <span class="text-outline">{report.response_time_ms}ms</span>
       {/if}

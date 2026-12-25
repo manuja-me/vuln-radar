@@ -362,6 +362,9 @@ async fn probe_custom_paths(
                 references: vec![
                     "https://owasp.org/Top10/A01_2021-Broken_Access_Control/".to_string(),
                 ],
+                triage_status: crate::models::TriageStatus::Open,
+                triage_note: None,
+                triage_rule_id: None,
             };
 
             Some((idx, finding))

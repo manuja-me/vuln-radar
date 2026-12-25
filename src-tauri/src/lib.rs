@@ -6,13 +6,14 @@ pub mod sarif;
 pub mod scanner;
 pub mod server;
 pub mod ssrf;
+pub mod triage;
 pub mod wordlists;
 
 use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
     BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanOptions, ScanReport,
-    ScanSummary, WordlistRecord,
+    ScanSummary, TriageRule, TriageStatus, TriageUpdateResult, WordlistRecord,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -162,6 +163,91 @@ async fn analyze_paths(
     Ok(results)
 }
 
+fn apply_saved_triage(db: &Database, report: &mut ScanReport) {
+    if let Ok(rules) = db.get_triage_rules(Some(&report.target_url)) {
+        triage::apply_triage_rules(report, &rules);
+    } else {
+        triage::recalculate_report_metrics(report);
+    }
+}
+
+fn apply_finding_triage_change(
+    db: &Database,
+    scan_id: Option<&str>,
+    target_url: &str,
+    finding_id: &str,
+    scope: &str,
+    status: TriageStatus,
+    note: Option<&str>,
+    evidence_match: Option<&str>,
+) -> Result<TriageUpdateResult, String> {
+    let host_scope = if scope.trim().eq_ignore_ascii_case("global") || scope.trim() == "*" {
+        "*".to_string()
+    } else {
+        triage::normalize_host_scope(target_url)
+    };
+
+    if host_scope.is_empty() {
+        return Err("Target host could not be determined for triage rule.".to_string());
+    }
+
+    let saved_rule = if status == TriageStatus::Open {
+        db.delete_triage_rule_by_key(&host_scope, finding_id, evidence_match)
+            .map_err(|e| e.to_string())?;
+
+        // If user restored to Open at host scope while a global wildcard rule exists,
+        // store a host-level Open override so the finding becomes active on this host.
+        if host_scope != "*" && db.has_global_triage_rule(finding_id).unwrap_or(false) {
+            Some(
+                db.upsert_triage_rule(&host_scope, finding_id, evidence_match, status, note)
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            None
+        }
+    } else {
+        Some(
+            db.upsert_triage_rule(&host_scope, finding_id, evidence_match, status, note)
+                .map_err(|e| e.to_string())?,
+        )
+    };
+
+    let updated_report = if let Some(sid) = scan_id.filter(|s| !s.trim().is_empty()) {
+        if let Some(mut report) = db.get_scan_report(sid).map_err(|e| e.to_string())? {
+            apply_saved_triage(db, &mut report);
+            db.save_scan(&report).map_err(|e| e.to_string())?;
+            Some(report)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok(TriageUpdateResult {
+        rule: saved_rule,
+        report: updated_report,
+    })
+}
+
+fn remove_triage_rule_and_recalculate(
+    db: &Database,
+    rule_id: &str,
+    scan_id: Option<&str>,
+) -> Result<Option<ScanReport>, String> {
+    db.delete_triage_rule(rule_id).map_err(|e| e.to_string())?;
+
+    if let Some(sid) = scan_id.filter(|s| !s.trim().is_empty()) {
+        if let Some(mut report) = db.get_scan_report(sid).map_err(|e| e.to_string())? {
+            apply_saved_triage(db, &mut report);
+            db.save_scan(&report).map_err(|e| e.to_string())?;
+            return Ok(Some(report));
+        }
+    }
+
+    Ok(None)
+}
+
 #[tauri::command]
 async fn scan_target(
     state: State<'_, AppState>,
@@ -172,9 +258,10 @@ async fn scan_target(
     let effective_url = target_url
         .or(url)
         .ok_or_else(|| "Target URL cannot be empty.".to_string())?;
-    let report = scanner::run_scan(&effective_url, options).await?;
+    let mut report = scanner::run_scan(&effective_url, options).await?;
     let db = Arc::clone(&state.db);
     let report = tokio::task::spawn_blocking(move || {
+        apply_saved_triage(&db, &mut report);
         let _ = db.save_scan(&report);
         report
     })
@@ -236,8 +323,11 @@ where
             };
 
             let item = match scan_result {
-                Ok(report) => {
+                Ok(mut report) => {
                     let report = match tokio::task::spawn_blocking(move || {
+                        if !report.findings.is_empty() {
+                            apply_saved_triage(&db_clone, &mut report);
+                        }
                         let _ = db_clone.save_scan(&report);
                         report
                     })
@@ -322,12 +412,13 @@ async fn run_watchdog_cycle<F, Fut, E>(
             };
 
             match scan_result {
-                Ok(report) => {
-                    let security_score = report.security_score;
-                    let critical_count = report.critical_count;
+                Ok(mut report) => {
                     let target_id = target.id.clone();
                     let interval_hours = target.interval_hours;
-                    let _ = tokio::task::spawn_blocking(move || {
+                    let report = match tokio::task::spawn_blocking(move || {
+                        if !report.findings.is_empty() {
+                            apply_saved_triage(&db_clone, &mut report);
+                        }
                         let _ = db_clone.save_scan(&report);
                         let completed_at = Utc::now();
                         let next_scan = completed_at + ChronoDuration::hours(interval_hours as i64);
@@ -335,14 +426,21 @@ async fn run_watchdog_cycle<F, Fut, E>(
                             &target_id,
                             &completed_at.to_rfc3339(),
                             &next_scan.to_rfc3339(),
-                            security_score,
+                            report.security_score,
                         );
+                        report
                     })
-                    .await;
+                    .await
+                    {
+                        Ok(report) => report,
+                        Err(_) => return,
+                    };
 
-                    // If previous score was known and score decreased or critical issues found, emit alert
+                    // Emit alert only on unsuppressed critical findings or recalculated score drop
+                    let security_score = report.security_score;
+                    let critical_count = report.critical_count;
                     let previous_score = target.last_score.unwrap_or(security_score);
-                    if security_score < previous_score || critical_count > 0 {
+                    if triage::should_emit_watchdog_alert(target.last_score, &report) {
                         let alert_payload = serde_json::json!({
                             "target_url": target.target_url,
                             "new_score": security_score,
@@ -391,6 +489,56 @@ async fn scan_batch(
         |url, opts| async move { scanner::run_scan(&url, opts).await },
     )
     .await)
+}
+
+#[tauri::command]
+async fn get_triage_rules(
+    state: State<'_, AppState>,
+    host_scope: Option<String>,
+) -> Result<Vec<TriageRule>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || {
+        db.get_triage_rules(host_scope.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_finding_triage(
+    state: State<'_, AppState>,
+    scan_id: Option<String>,
+    target_url: String,
+    finding_id: String,
+    scope: Option<String>,
+    status: TriageStatus,
+    note: Option<String>,
+    evidence_match: Option<String>,
+) -> Result<TriageUpdateResult, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || {
+        apply_finding_triage_change(
+            &db,
+            scan_id.as_deref(),
+            &target_url,
+            &finding_id,
+            scope.as_deref().unwrap_or("host"),
+            status,
+            note.as_deref(),
+            evidence_match.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_triage_rule(
+    state: State<'_, AppState>,
+    id: String,
+    scan_id: Option<String>,
+) -> Result<Option<ScanReport>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || remove_triage_rule_and_recalculate(&db, &id, scan_id.as_deref())).await
 }
 
 #[tauri::command]
@@ -630,18 +778,25 @@ fn get_signature_matrix(layer: u8) -> Result<String, String> {
 
 #[tauri::command]
 fn export_report_markdown(report: ScanReport) -> String {
+    let suppressed_line = if report.suppressed_count > 0 {
+        format!("- **Suppressed Findings**: {}\n", report.suppressed_count)
+    } else {
+        String::new()
+    };
+
     let mut md = format!(
         "# Security Assessment Report: {}\n\n\
         - **Scan Date**: {}\n\
         - **Security Score**: {} / 100\n\
         - **HTTP Status**: {}\n\
         - **Response Time**: {} ms\n\
-        - **Total Findings**: {}\n\
+        - **Active Findings**: {}\n\
           - Critical: {}\n\
           - High: {}\n\
           - Medium: {}\n\
           - Low: {}\n\
-          - Info: {}\n\n",
+          - Info: {}\n\
+        {}\n",
         report.target_url,
         report.scanned_at,
         report.security_score,
@@ -652,7 +807,8 @@ fn export_report_markdown(report: ScanReport) -> String {
         report.high_count,
         report.medium_count,
         report.low_count,
-        report.info_count
+        report.info_count,
+        suppressed_line
     );
 
     if !report.technologies_detected.is_empty() {
@@ -734,6 +890,18 @@ fn export_report_markdown(report: ScanReport) -> String {
 
     md.push_str("## Vulnerability Findings\n\n");
     for (i, f) in report.findings.iter().enumerate() {
+        let triage_badge = match f.triage_status {
+            TriageStatus::Open => String::new(),
+            status => format!(" [{}]", status.display_label().to_uppercase()),
+        };
+        let triage_line = format!("- **Triage Status**: {}\n", f.triage_status.display_label());
+        let note_line = f
+            .triage_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|n| format!("- **Analyst Note**: {}\n", n))
+            .unwrap_or_default();
         let cve_line = f
             .cve_id
             .as_deref()
@@ -757,9 +925,9 @@ fn export_report_markdown(report: ScanReport) -> String {
         };
 
         md.push_str(&format!(
-            "### {}. [{:?}] {}\n\n\
+            "### {}. [{:?}] {}{}\n\n\
             - **OWASP Category**: {}\n\
-            {}\
+            {}{}{}\
             \n**Description**:\n{}\n\n\
             **Security Impact**:\n{}\n\n\
             **Remediation Guidance**:\n{}\n\n\
@@ -768,7 +936,10 @@ fn export_report_markdown(report: ScanReport) -> String {
             i + 1,
             f.severity,
             f.title,
+            triage_badge,
             f.owasp_category,
+            triage_line,
+            note_line,
             cve_line,
             f.description,
             f.impact,
@@ -929,6 +1100,9 @@ pub fn run() {
             add_monitor,
             delete_monitor,
             toggle_monitor,
+            get_triage_rules,
+            set_finding_triage,
+            delete_triage_rule,
             export_report_markdown,
             export_report_sarif,
             export_fleet_sarif,
@@ -942,6 +1116,198 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod triage_integration_tests {
+    use super::*;
+    use crate::models::{Category, Finding, Severity};
+    use std::path::PathBuf;
+
+    fn temp_db_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "vuln_radar_{}_{}.db",
+            name,
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ))
+    }
+
+    fn sample_report(id: &str, url: &str) -> ScanReport {
+        let mut report = ScanReport {
+            id: id.to_string(),
+            target_url: url.to_string(),
+            scanned_at: Utc::now().to_rfc3339(),
+            status_code: 200,
+            response_time_ms: 50,
+            security_score: 100,
+            total_findings: 0,
+            critical_count: 0,
+            high_count: 0,
+            medium_count: 0,
+            low_count: 0,
+            info_count: 0,
+            suppressed_count: 0,
+            findings: vec![
+                Finding::new(
+                    "port-telnet-exposed",
+                    "Telnet Exposed",
+                    Severity::Critical,
+                    Category::PortExposure,
+                    "Telnet port 23 is open",
+                    "Cleartext credentials",
+                    "Disable Telnet",
+                    "A05:2021",
+                )
+                .with_evidence("Port 23/tcp open"),
+                Finding::new(
+                    "missing-csp",
+                    "Missing Content-Security-Policy",
+                    Severity::High,
+                    Category::SecurityHeaders,
+                    "No CSP header",
+                    "XSS risk",
+                    "Configure CSP header",
+                    "A05:2021",
+                ),
+            ],
+            server_info: None,
+            technologies_detected: Vec::new(),
+            response_headers: Vec::new(),
+            subdomains: Vec::new(),
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        };
+        triage::recalculate_report_metrics(&mut report);
+        report
+    }
+
+    #[test]
+    fn test_sqlite_triage_lifecycle_and_live_recalculation() {
+        let path = temp_db_path("lifecycle");
+        let db = Database::new(path.clone()).expect("create db");
+
+        let report = sample_report("scan_1", "https://staging.example.com/app");
+        assert_eq!(report.security_score, 60);
+        assert_eq!(report.critical_count, 1);
+        db.save_scan(&report).expect("save scan");
+
+        // 1. Suppress critical finding as False Positive on host
+        let res = apply_finding_triage_change(
+            &db,
+            Some("scan_1"),
+            "http://STAGING.EXAMPLE.COM:80/other",
+            "port-telnet-exposed",
+            "host",
+            TriageStatus::FalsePositive,
+            Some("Internal lab port"),
+            None,
+        )
+        .expect("suppress finding");
+
+        let updated = res.report.expect("updated report");
+        assert_eq!(updated.security_score, 85);
+        assert_eq!(updated.critical_count, 0);
+        assert_eq!(updated.high_count, 1);
+        assert_eq!(updated.total_findings, 1);
+        assert_eq!(updated.suppressed_count, 1);
+
+        // Verify scans summary row updated in SQLite without re-scan
+        let history = db.get_history().expect("get history");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].security_score, 85);
+        assert_eq!(history[0].critical_count, 0);
+        assert_eq!(history[0].suppressed_count, 1);
+
+        // 2. Subsequent scan on same host automatically inherits rule & suppresses Watchdog alert
+        let mut repeat_scan = sample_report("scan_2", "https://staging.example.com/");
+        apply_saved_triage(&db, &mut repeat_scan);
+        assert_eq!(repeat_scan.security_score, 85);
+        assert_eq!(repeat_scan.critical_count, 0);
+        assert_eq!(repeat_scan.suppressed_count, 1);
+        assert_eq!(
+            repeat_scan.findings[0].triage_status,
+            TriageStatus::FalsePositive
+        );
+        assert_eq!(
+            repeat_scan.findings[0].triage_note.as_deref(),
+            Some("Internal lab port")
+        );
+        assert!(!triage::should_emit_watchdog_alert(Some(85), &repeat_scan));
+
+        // 3. Restoring finding to Open removes suppression and recalculates score
+        let restored = apply_finding_triage_change(
+            &db,
+            Some("scan_1"),
+            "https://staging.example.com",
+            "port-telnet-exposed",
+            "host",
+            TriageStatus::Open,
+            None,
+            None,
+        )
+        .expect("restore finding")
+        .report
+        .expect("restored report");
+
+        assert_eq!(restored.security_score, 60);
+        assert_eq!(restored.critical_count, 1);
+        assert_eq!(restored.suppressed_count, 0);
+        assert!(db.get_triage_rules(None).expect("rules").is_empty());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_delete_rule_recalculates_saved_scan() {
+        let path = temp_db_path("delete_rule");
+        let db = Database::new(path.clone()).expect("create db");
+
+        let report = sample_report("scan_del", "https://example.com");
+        db.save_scan(&report).expect("save scan");
+
+        let res = apply_finding_triage_change(
+            &db,
+            Some("scan_del"),
+            "https://example.com",
+            "missing-csp",
+            "host",
+            TriageStatus::AcceptedRisk,
+            Some("Legacy CMS inline scripts"),
+            None,
+        )
+        .expect("accept risk");
+        let rule_id = res.rule.expect("saved rule").id;
+        assert_eq!(res.report.expect("rep").security_score, 75);
+
+        let after_del = remove_triage_rule_and_recalculate(&db, &rule_id, Some("scan_del"))
+            .expect("delete rule")
+            .expect("recalculated report");
+        assert_eq!(after_del.security_score, 60);
+        assert_eq!(after_del.suppressed_count, 0);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_markdown_export_includes_triage_status_and_notes() {
+        let mut report = sample_report("scan_md", "https://example.com");
+        report.findings[0].triage_status = TriageStatus::FalsePositive;
+        report.findings[0].triage_note = Some("Verified bastion firewall rule".to_string());
+        report.findings[1].triage_status = TriageStatus::AcceptedRisk;
+        report.findings[1].triage_note = Some("Scheduled for Q3 CSP rollout".to_string());
+        triage::recalculate_report_metrics(&mut report);
+
+        let md = export_report_markdown(report);
+        assert!(md.contains("- **Security Score**: 100 / 100"));
+        assert!(md.contains("- **Active Findings**: 0"));
+        assert!(md.contains("- **Suppressed Findings**: 2"));
+        assert!(md.contains("[FALSE POSITIVE]"));
+        assert!(md.contains("- **Triage Status**: False Positive"));
+        assert!(md.contains("- **Analyst Note**: Verified bastion firewall rule"));
+        assert!(md.contains("[ACCEPTED RISK]"));
+        assert!(md.contains("- **Analyst Note**: Scheduled for Q3 CSP rollout"));
+    }
 }
 
 #[cfg(test)]
@@ -1170,6 +1536,7 @@ mod tests {
             medium_count: 0,
             low_count: 0,
             info_count: 0,
+            suppressed_count: 0,
             findings: Vec::new(),
             server_info: None,
             technologies_detected: Vec::new(),

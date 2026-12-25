@@ -1,4 +1,7 @@
-use crate::models::{MonitorTarget, ScanReport, ScanSummary, WordlistRecord};
+use crate::models::{
+    MonitorTarget, ScanReport, ScanSummary, TriageRule, TriageStatus, WordlistRecord,
+};
+use crate::triage::normalize_host_scope;
 use chrono::{Duration as ChronoDuration, Utc};
 use rusqlite::{params, Connection, Result};
 use std::path::PathBuf;
@@ -35,10 +38,17 @@ impl Database {
                 medium_count INTEGER NOT NULL,
                 low_count INTEGER NOT NULL,
                 info_count INTEGER NOT NULL,
+                suppressed_count INTEGER NOT NULL DEFAULT 0,
                 report_json TEXT NOT NULL
             )",
             [],
         )?;
+
+        // Backward-compatible migration for existing databases created before triage support
+        let _ = conn.execute(
+            "ALTER TABLE scans ADD COLUMN suppressed_count INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
 
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_scans_scanned_at ON scans (scanned_at DESC)",
@@ -76,6 +86,26 @@ impl Database {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS triage_rules (
+                id TEXT PRIMARY KEY,
+                host_scope TEXT NOT NULL,
+                finding_id TEXT NOT NULL,
+                evidence_match TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                note TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(host_scope, finding_id, evidence_match)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_triage_rules_scope ON triage_rules (host_scope, finding_id)",
             [],
         )?;
 
@@ -118,8 +148,9 @@ impl Database {
         conn.execute(
             "INSERT OR REPLACE INTO scans (
                 id, target_url, scanned_at, status_code, security_score,
-                total_findings, critical_count, high_count, medium_count, low_count, info_count, report_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                total_findings, critical_count, high_count, medium_count, low_count, info_count,
+                suppressed_count, report_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 report.id,
                 report.target_url,
@@ -132,6 +163,7 @@ impl Database {
                 report.medium_count,
                 report.low_count,
                 report.info_count,
+                report.suppressed_count,
                 report_json
             ],
         )?;
@@ -143,7 +175,8 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, target_url, scanned_at, status_code, security_score,
-                    total_findings, critical_count, high_count, medium_count, low_count, info_count
+                    total_findings, critical_count, high_count, medium_count, low_count, info_count,
+                    suppressed_count
              FROM scans ORDER BY scanned_at DESC LIMIT 50",
         )?;
 
@@ -161,6 +194,7 @@ impl Database {
                     medium_count: row.get(8)?,
                     low_count: row.get(9)?,
                     info_count: row.get(10)?,
+                    suppressed_count: row.get(11)?,
                 })
             })?
             .flatten()
@@ -339,6 +373,142 @@ impl Database {
         conn.execute("DELETE FROM wordlists WHERE id = ?1", params![id])?;
         Ok(())
     }
+
+    // Triage & Suppression Rule Operations
+    pub fn upsert_triage_rule(
+        &self,
+        host_scope: &str,
+        finding_id: &str,
+        evidence_match: Option<&str>,
+        status: TriageStatus,
+        note: Option<&str>,
+    ) -> Result<TriageRule> {
+        let conn = self.conn.lock().unwrap();
+        let normalized_scope = normalize_host_scope(host_scope);
+        let clean_finding_id = finding_id.trim().to_string();
+        let evidence_db = evidence_match
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
+        let clean_note = note
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let now = Utc::now().to_rfc3339();
+
+        let existing: Option<(String, String)> = conn
+            .query_row(
+                "SELECT id, created_at FROM triage_rules
+                 WHERE host_scope = ?1 AND finding_id = ?2 AND evidence_match = ?3",
+                params![normalized_scope, clean_finding_id, evidence_db],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+
+        let (id, created_at) = match existing {
+            Some((existing_id, existing_created)) => {
+                conn.execute(
+                    "UPDATE triage_rules SET status = ?1, note = ?2, updated_at = ?3 WHERE id = ?4",
+                    params![status.as_str(), clean_note, now, existing_id],
+                )?;
+                (existing_id, existing_created)
+            }
+            None => {
+                let new_id = format!("tr_{}", Utc::now().timestamp_micros());
+                conn.execute(
+                    "INSERT INTO triage_rules (id, host_scope, finding_id, evidence_match, status, note, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        new_id,
+                        normalized_scope,
+                        clean_finding_id,
+                        evidence_db,
+                        status.as_str(),
+                        clean_note,
+                        now,
+                        now
+                    ],
+                )?;
+                (new_id, now.clone())
+            }
+        };
+
+        Ok(TriageRule {
+            id,
+            host_scope: normalized_scope,
+            finding_id: clean_finding_id,
+            evidence_match: (!evidence_db.is_empty()).then_some(evidence_db),
+            status,
+            note: clean_note,
+            created_at,
+            updated_at: now,
+        })
+    }
+
+    pub fn get_triage_rules(&self, host_scope: Option<&str>) -> Result<Vec<TriageRule>> {
+        let conn = self.conn.lock().unwrap();
+        if let Some(raw_scope) = host_scope {
+            let normalized = normalize_host_scope(raw_scope);
+            let mut stmt = conn.prepare(
+                "SELECT id, host_scope, finding_id, evidence_match, status, note, created_at, updated_at
+                 FROM triage_rules
+                 WHERE host_scope = ?1 OR host_scope = '*'
+                 ORDER BY updated_at DESC",
+            )?;
+            let rules: Vec<TriageRule> = stmt
+                .query_map(params![normalized], map_triage_rule_row)?
+                .flatten()
+                .collect();
+            Ok(rules)
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, host_scope, finding_id, evidence_match, status, note, created_at, updated_at
+                 FROM triage_rules
+                 ORDER BY updated_at DESC",
+            )?;
+            let rules: Vec<TriageRule> =
+                stmt.query_map([], map_triage_rule_row)?.flatten().collect();
+            Ok(rules)
+        }
+    }
+
+    pub fn delete_triage_rule(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM triage_rules WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn delete_triage_rule_by_key(
+        &self,
+        host_scope: &str,
+        finding_id: &str,
+        evidence_match: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let normalized_scope = normalize_host_scope(host_scope);
+        let clean_finding_id = finding_id.trim();
+        let evidence_db = evidence_match
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("");
+        conn.execute(
+            "DELETE FROM triage_rules
+             WHERE host_scope = ?1 AND finding_id = ?2 AND evidence_match = ?3",
+            params![normalized_scope, clean_finding_id, evidence_db],
+        )?;
+        Ok(())
+    }
+
+    pub fn has_global_triage_rule(&self, finding_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM triage_rules WHERE host_scope = '*' AND finding_id = ?1",
+            params![finding_id.trim()],
+            |r| r.get(0),
+        )?;
+        Ok(count > 0)
+    }
 }
 
 fn map_monitor_row(row: &rusqlite::Row) -> rusqlite::Result<MonitorTarget> {
@@ -400,6 +570,21 @@ fn map_raw_wordlist_row(row: &rusqlite::Row) -> rusqlite::Result<RawWordlistRow>
     })
 }
 
+fn map_triage_rule_row(row: &rusqlite::Row) -> rusqlite::Result<TriageRule> {
+    let evidence_raw: String = row.get(3)?;
+    let status_raw: String = row.get(4)?;
+    Ok(TriageRule {
+        id: row.get(0)?,
+        host_scope: row.get(1)?,
+        finding_id: row.get(2)?,
+        evidence_match: (!evidence_raw.is_empty()).then_some(evidence_raw),
+        status: TriageStatus::from_str_lossy(&status_raw),
+        note: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +637,7 @@ mod tests {
             security_grade: "B".to_string(),
             severity_deductions: None,
             total_findings: findings.len(),
+            suppressed_count: 0,
             critical_count: 0,
             high_count: 0,
             medium_count: findings.len(),

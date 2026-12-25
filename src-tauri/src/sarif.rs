@@ -505,6 +505,7 @@ mod tests {
             security_grade: "B".to_string(),
             severity_deductions: None,
             total_findings: findings.len(),
+            suppressed_count: 0,
             critical_count: findings
                 .iter()
                 .filter(|f| f.severity == Severity::Critical)
