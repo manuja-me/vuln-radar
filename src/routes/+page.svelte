@@ -136,10 +136,7 @@
     }
 
     if (e.key === "Escape") {
-      if (isExportOpen || isExecutiveReportOpen || isShortcutsOpen) {
-        isExportOpen = false;
-        isExecutiveReportOpen = false;
-        isShortcutsOpen = false;
+      if (document.querySelector("dialog[open]")) {
         return;
       }
       scanError = null;
@@ -408,7 +405,7 @@
 
 <!-- Application Window Frame Container -->
 <div
-  class="h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
+  class="app-shell-print-hide h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
 >
   <AppHeader
     {currentWorkspace}
