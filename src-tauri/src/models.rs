@@ -32,6 +32,38 @@ impl Severity {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SeverityDeductions {
+    pub critical: u32,
+    pub high: u32,
+    pub medium: u32,
+    pub low: u32,
+    pub info: u32,
+}
+
+impl SeverityDeductions {
+    pub fn total(&self) -> u32 {
+        self.critical
+            .saturating_add(self.high)
+            .saturating_add(self.medium)
+            .saturating_add(self.low)
+            .saturating_add(self.info)
+    }
+}
+
+/// Canonical security posture letter grade scale shared across the dashboard and Executive PDF report.
+pub fn grade_for_score(score: u32) -> &'static str {
+    match score {
+        95..=100 => "A+",
+        90..=94 => "A",
+        80..=89 => "B+",
+        70..=79 => "B",
+        60..=69 => "C",
+        50..=59 => "D",
+        _ => "F",
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
@@ -127,6 +159,10 @@ pub struct Finding {
     pub evidence: Option<String>,
     pub owasp_category: String,
     pub cve_id: Option<String>,
+    #[serde(default)]
+    pub cvss_score: Option<f32>,
+    #[serde(default)]
+    pub repro_command: Option<String>,
     pub references: Vec<String>,
     #[serde(default)]
     pub triage_status: TriageStatus,
@@ -158,6 +194,8 @@ impl Finding {
             evidence: None,
             owasp_category: owasp_category.into(),
             cve_id: None,
+            cvss_score: None,
+            repro_command: None,
             references: Vec::new(),
             triage_status: TriageStatus::Open,
             triage_note: None,
@@ -172,6 +210,16 @@ impl Finding {
 
     pub fn with_cve(mut self, cve: impl Into<String>) -> Self {
         self.cve_id = Some(cve.into());
+        self
+    }
+
+    pub fn with_cvss(mut self, cvss_score: f32) -> Self {
+        self.cvss_score = Some(cvss_score);
+        self
+    }
+
+    pub fn with_repro_command(mut self, repro_command: impl Into<String>) -> Self {
+        self.repro_command = Some(repro_command.into());
         self
     }
 
@@ -303,6 +351,10 @@ pub struct ScanReport {
     pub status_code: u16,
     pub response_time_ms: u64,
     pub security_score: u32,
+    #[serde(default)]
+    pub security_grade: String,
+    #[serde(default)]
+    pub severity_deductions: Option<SeverityDeductions>,
     pub total_findings: usize,
     pub critical_count: usize,
     pub high_count: usize,
@@ -530,6 +582,71 @@ mod tests {
         assert_eq!(params.base_words, vec!["admin", "api"]);
         assert!(params.include_dotfiles);
         assert!(params.include_backups);
+    }
+
+    #[test]
+    fn test_grade_for_score_thresholds() {
+        assert_eq!(grade_for_score(100), "A+");
+        assert_eq!(grade_for_score(95), "A+");
+        assert_eq!(grade_for_score(94), "A");
+        assert_eq!(grade_for_score(90), "A");
+        assert_eq!(grade_for_score(89), "B+");
+        assert_eq!(grade_for_score(85), "B+");
+        assert_eq!(grade_for_score(80), "B+");
+        assert_eq!(grade_for_score(79), "B");
+        assert_eq!(grade_for_score(70), "B");
+        assert_eq!(grade_for_score(69), "C");
+        assert_eq!(grade_for_score(60), "C");
+        assert_eq!(grade_for_score(59), "D");
+        assert_eq!(grade_for_score(50), "D");
+        assert_eq!(grade_for_score(49), "F");
+        assert_eq!(grade_for_score(0), "F");
+    }
+
+    #[test]
+    fn test_legacy_scan_report_deserialization() {
+        let legacy_json = r#"{
+            "id": "scan_1700000000000",
+            "target_url": "https://example.com/",
+            "scanned_at": "2025-01-01T00:00:00Z",
+            "status_code": 200,
+            "response_time_ms": 120,
+            "security_score": 85,
+            "total_findings": 1,
+            "critical_count": 0,
+            "high_count": 1,
+            "medium_count": 0,
+            "low_count": 0,
+            "info_count": 0,
+            "findings": [
+                {
+                    "id": "missing-csp",
+                    "title": "Missing Content-Security-Policy (CSP) Header",
+                    "severity": "high",
+                    "category": "security_headers",
+                    "description": "No CSP header",
+                    "impact": "XSS risk",
+                    "remediation": "Add CSP",
+                    "evidence": null,
+                    "owasp_category": "A05:2021-Security Misconfiguration",
+                    "cve_id": null,
+                    "references": ["https://owasp.org/www-project-secure-headers/"]
+                }
+            ],
+            "server_info": "nginx",
+            "technologies_detected": ["Server: nginx"],
+            "response_headers": [["server", "nginx"]]
+        }"#;
+
+        let report: ScanReport =
+            serde_json::from_str(legacy_json).expect("Failed to deserialize legacy ScanReport");
+        assert_eq!(report.id, "scan_1700000000000");
+        assert_eq!(report.security_score, 85);
+        assert_eq!(report.security_grade, "");
+        assert_eq!(report.severity_deductions, None);
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].cvss_score, None);
+        assert_eq!(report.findings[0].repro_command, None);
     }
 
     #[test]

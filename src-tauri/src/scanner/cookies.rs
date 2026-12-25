@@ -119,6 +119,18 @@ pub fn analyze_cookies(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
     findings
 }
 
+pub fn attach_repro_commands(findings: &mut [Finding], target_url: &str) {
+    let cmd = format!(
+        "curl -s -k -D - -o /dev/null {}",
+        crate::scanner::shell_quote(target_url)
+    );
+    for finding in findings {
+        if finding.repro_command.is_none() {
+            finding.repro_command = Some(cmd.clone());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

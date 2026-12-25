@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ScanReport } from "$lib/types";
+  import { getSeverityDeductions, type ScanReport } from "$lib/types";
   import { X, Printer, Shield, Globe, Info, Mail, Server } from "lucide-svelte";
   import ScoreGauge from "./ScoreGauge.svelte";
   import SeverityBadge from "./SeverityBadge.svelte";
@@ -15,6 +15,8 @@
     report: ScanReport | null;
     onClose: () => void;
   } = $props();
+
+  const severityDeductions = $derived(getSeverityDeductions(report));
 
   function triggerPrint() {
     window.print();
@@ -132,7 +134,7 @@
           <div
             class="p-4 bg-[var(--color-canvas)] print:bg-neutral-50 border border-[var(--color-hairline)] print:border-neutral-200 rounded-none flex items-center justify-center"
           >
-            <ScoreGauge score={report.security_score} />
+            <ScoreGauge score={report.security_score} grade={report.security_grade} />
           </div>
 
           <!-- Finding Breakdown Stats -->
@@ -151,8 +153,13 @@
                 <span class="text-xs font-bold text-[var(--color-signal-red)] block font-mono">
                   {report.critical_count}
                 </span>
-                <span class="text-[10px] text-[var(--color-signal-red)] font-mono uppercase">
+                <span class="text-[10px] text-[var(--color-signal-red)] font-mono uppercase block">
                   Critical
+                </span>
+                <span class="text-[9px] text-[var(--color-signal-red)]/80 font-mono block mt-0.5">
+                  {severityDeductions.critical > 0
+                    ? `-${severityDeductions.critical} PTS`
+                    : "0 PTS"}
                 </span>
               </div>
               <div
@@ -161,8 +168,15 @@
                 <span class="text-xs font-bold text-[var(--color-signal-orange)] block font-mono">
                   {report.high_count}
                 </span>
-                <span class="text-[10px] text-[var(--color-signal-orange)] font-mono uppercase">
+                <span
+                  class="text-[10px] text-[var(--color-signal-orange)] font-mono uppercase block"
+                >
                   High
+                </span>
+                <span
+                  class="text-[9px] text-[var(--color-signal-orange)]/80 font-mono block mt-0.5"
+                >
+                  {severityDeductions.high > 0 ? `-${severityDeductions.high} PTS` : "0 PTS"}
                 </span>
               </div>
               <div
@@ -171,8 +185,13 @@
                 <span class="text-xs font-bold text-[var(--color-signal-amber)] block font-mono">
                   {report.medium_count}
                 </span>
-                <span class="text-[10px] text-[var(--color-signal-amber)] font-mono uppercase">
+                <span
+                  class="text-[10px] text-[var(--color-signal-amber)] font-mono uppercase block"
+                >
                   Medium
+                </span>
+                <span class="text-[9px] text-[var(--color-signal-amber)]/80 font-mono block mt-0.5">
+                  {severityDeductions.medium > 0 ? `-${severityDeductions.medium} PTS` : "0 PTS"}
                 </span>
               </div>
               <div
@@ -181,8 +200,11 @@
                 <span class="text-xs font-bold text-[var(--color-signal-blue)] block font-mono">
                   {report.low_count}
                 </span>
-                <span class="text-[10px] text-[var(--color-signal-blue)] font-mono uppercase">
+                <span class="text-[10px] text-[var(--color-signal-blue)] font-mono uppercase block">
                   Low
+                </span>
+                <span class="text-[9px] text-[var(--color-signal-blue)]/80 font-mono block mt-0.5">
+                  {severityDeductions.low > 0 ? `-${severityDeductions.low} PTS` : "0 PTS"}
                 </span>
               </div>
               <div
@@ -194,9 +216,14 @@
                   {report.info_count}
                 </span>
                 <span
-                  class="text-[10px] text-[var(--color-text-muted)] print:text-neutral-600 font-mono uppercase"
+                  class="text-[10px] text-[var(--color-text-muted)] print:text-neutral-600 font-mono uppercase block"
                 >
                   Info
+                </span>
+                <span
+                  class="text-[9px] text-[var(--color-text-muted)] print:text-neutral-500 font-mono block mt-0.5"
+                >
+                  {severityDeductions.info > 0 ? `-${severityDeductions.info} PTS` : "0 PTS"}
                 </span>
               </div>
             </div>
