@@ -51,7 +51,8 @@ async fn analyze_paths(
     concurrency: Option<usize>,
     allow_insecure_tls: Option<bool>,
 ) -> Result<Vec<PathProbeResult>, String> {
-    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
+    const MAX_PATH_PROBE_BODY_BYTES: usize = 64 * 1024;
+    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
     let insecure_tls = allow_insecure_tls.unwrap_or(false);
 
@@ -129,13 +130,17 @@ async fn analyze_paths(
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or("")
                         .to_string();
-                    let body_bytes = resp.bytes().await.unwrap_or_default();
+                    let body_bytes =
+                        scanner::http::read_bounded_bytes(resp, MAX_PATH_PROBE_BODY_BYTES)
+                            .await
+                            .unwrap_or_default();
                     let content_len = body_bytes.len();
                     let is_found = status != 404 && status != 0;
                     let has_content = content_len > 0 && is_found;
                     let body = if has_content {
-                        let max_len = 65536.min(content_len);
-                        Some(String::from_utf8_lossy(&body_bytes[..max_len]).to_string())
+                        Some(String::from_utf8(body_bytes).unwrap_or_else(|err| {
+                            String::from_utf8_lossy(err.as_bytes()).into_owned()
+                        }))
                     } else {
                         None
                     };
@@ -524,12 +529,7 @@ async fn query_dns(domain: String) -> Result<models::DnsSecurityReport, String> 
         return Err("Target domain cannot be empty.".to_string());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let (report, _) = scanner::dns::audit_dns_and_email_security(&client, &clean).await;
+    let (report, _) = scanner::dns::audit_dns_and_email_security(&clean).await;
     Ok(report)
 }
 
@@ -984,12 +984,126 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scanner::http::test_utils::build_high_ratio_gzip;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn test_analyze_paths_caps_50mb_plain_and_high_ratio_gzip() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let gzip_payload = Arc::new(build_high_ratio_gzip(
+                b"GZIP_PATH_OK:",
+                b'Z',
+                8 * 1024 * 1024,
+            ));
+
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let gzip_payload = gzip_payload.clone();
+                tokio::spawn(async move {
+                    let mut req_buf = [0u8; 2048];
+                    let n = socket.read(&mut req_buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&req_buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+
+                    match path {
+                        "/plain50m" => {
+                            let total: usize = 50 * 1024 * 1024;
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                total
+                            );
+                            if socket.write_all(header.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            let chunk = vec![b'P'; 16 * 1024];
+                            let mut sent = 0;
+                            while sent < total {
+                                let to_send = (total - sent).min(chunk.len());
+                                if socket.write_all(&chunk[..to_send]).await.is_err() {
+                                    break;
+                                }
+                                sent += to_send;
+                            }
+                        }
+                        "/chunked50m" => {
+                            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                            if socket.write_all(header.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            let chunk_data = vec![b'C'; 16 * 1024];
+                            let chunk_hdr = format!("{:x}\r\n", chunk_data.len());
+                            let total: usize = 50 * 1024 * 1024;
+                            let mut sent = 0;
+                            while sent < total {
+                                if socket.write_all(chunk_hdr.as_bytes()).await.is_err()
+                                    || socket.write_all(&chunk_data).await.is_err()
+                                    || socket.write_all(b"\r\n").await.is_err()
+                                {
+                                    return;
+                                }
+                                sent += chunk_data.len();
+                            }
+                            let _ = socket.write_all(b"0\r\n\r\n").await;
+                        }
+                        "/gzipbomb" => {
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                gzip_payload.len()
+                            );
+                            let _ = socket.write_all(header.as_bytes()).await;
+                            let _ = socket.write_all(&gzip_payload).await;
+                        }
+                        _ => {
+                            let _ = socket
+                                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let results = analyze_paths(
+            format!("http://{}", addr),
+            vec![
+                "/plain50m".to_string(),
+                "/chunked50m".to_string(),
+                "/gzipbomb".to_string(),
+            ],
+            Some(5),
+            Some(3),
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(results.len(), 3);
+
+        let plain = results.iter().find(|r| r.path == "/plain50m").unwrap();
+        assert_eq!(plain.status, 200);
+        assert!(plain.content_length <= 64 * 1024);
+
+        let chunked = results.iter().find(|r| r.path == "/chunked50m").unwrap();
+        assert_eq!(chunked.status, 200);
+        assert_eq!(chunked.content_length, 64 * 1024);
+        assert_eq!(chunked.body.as_ref().unwrap().len(), 64 * 1024);
+
+        let gzip = results.iter().find(|r| r.path == "/gzipbomb").unwrap();
+        assert_eq!(gzip.status, 200);
+        assert_eq!(gzip.content_length, 64 * 1024);
+        assert!(gzip.body.as_ref().unwrap().starts_with("GZIP_PATH_OK:"));
+    }
 
     #[tokio::test]
     async fn test_analyze_paths_blocks_redirect_to_imds() {
@@ -1021,6 +1135,7 @@ mod tests {
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
+            None,
         )
         .await
         .expect("analyze_paths should succeed for explicit loopback target");
@@ -1044,6 +1159,7 @@ mod tests {
             vec!["/latest/meta-data".to_string()],
             Some(2),
             Some(2),
+            None,
         )
         .await;
         assert!(res.is_err());
