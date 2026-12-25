@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file documents the local verification commands and development guardrails for **VulnRadar**, matching `.github/workflows/ci.yml`.
+This file documents the local verification commands, pre-commit hooks, and development guardrails for **VulnRadar**, matching `.github/workflows/ci.yml`.
 
 ## Repository Layout
 
@@ -10,22 +10,34 @@ This file documents the local verification commands and development guardrails f
 ## Prerequisites
 
 - **Node.js**: v22+ (with `npm`)
-- **Rust**: stable toolchain (`cargo`, `rustc`)
+- **Rust**: stable toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`)
 - **Linux (Ubuntu / Debian) system libraries** required to compile and test `src-tauri`:
   ```bash
   sudo apt-get update
   sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
   ```
 
-## Local Verification Commands
+## Local Checks and Pre-Commit Hooks
 
-Run the exact commands executed in `.github/workflows/ci.yml` before committing or opening a pull request:
+This repository uses [Lefthook](https://github.com/evilmartians/lefthook), ESLint (`eslint-plugin-svelte`), Prettier (`prettier-plugin-svelte`), `rustfmt`, and `clippy`.
+
+### Install and Run Git Hooks
+
+```bash
+npm ci
+npx lefthook install
+npx lefthook run pre-commit
+```
+
+## Local Verification Commands (CI Parity)
 
 ### Frontend
 
 ```bash
 npm ci
 npm run check
+npm run lint
+npm run format:check
 npm run build
 ```
 
@@ -37,13 +49,21 @@ npm run build
 
 ```bash
 cd src-tauri
+cargo fmt --check
+cargo check
+cargo clippy -- -D warnings
 cargo test
 ```
 
-- Runs all Rust unit tests across `src-tauri/src/` (including scanner heuristics, DNS/port/cookie/subdomain parsers, wordlists, and server security tests).
+To auto-format files locally:
+
+```bash
+npm run format
+cd src-tauri && cargo fmt
+```
 
 ## CI & Guardrails
 
 - `.github/workflows/ci.yml` runs on pushes to `main` and pull requests targeting `main`.
-- Frontend checks run on `ubuntu-22.04`, and `cargo test` runs across `ubuntu-22.04`, `macos-latest`, and `windows-latest`.
+- Frontend and Rust static checks run on `ubuntu-22.04`, and `cargo test` runs across `ubuntu-22.04`, `macos-latest`, and `windows-latest`.
 - Keep strict exit codes in all scripts and workflows; do not mask errors or bypass lockfile verification.

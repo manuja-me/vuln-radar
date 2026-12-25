@@ -57,8 +57,7 @@
         currentTheme = saved;
       } else {
         currentTheme =
-          (document.documentElement.getAttribute("data-theme") as SwissTheme) ||
-          "swiss-dark";
+          (document.documentElement.getAttribute("data-theme") as SwissTheme) || "swiss-dark";
       }
       document.documentElement.classList.toggle("dark", currentTheme === "swiss-dark");
       document.documentElement.setAttribute("data-theme", currentTheme);
@@ -80,10 +79,14 @@
 >
   <div class="flex flex-col p-3 gap-1.5">
     <!-- Brand & Version Header -->
-    <div class="flex items-center justify-between px-2.5 py-2 mb-1 border-b border-surface-container-high/60">
+    <div
+      class="flex items-center justify-between px-2.5 py-2 mb-1 border-b border-surface-container-high/60"
+    >
       <div class="flex items-center gap-2">
         <img src="/favicon.png" alt="VulnRadar" class="h-4 w-4 object-contain" />
-        <span class="font-mono text-xs font-black uppercase tracking-wider text-on-surface">VulnRadar</span>
+        <span class="font-mono text-xs font-black uppercase tracking-wider text-on-surface">
+          VulnRadar
+        </span>
       </div>
       {#if onCheckUpdates}
         <button
@@ -94,7 +97,10 @@
         >
           <span>v{currentVersion}</span>
           {#if hasUpdateAvailable}
-            <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" title={`Update v${updateVersion} available`}></span>
+            <span
+              class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"
+              title={`Update v${updateVersion} available`}
+            ></span>
           {/if}
         </button>
       {:else}
@@ -140,7 +146,9 @@
             {activeMonitorsCount}
           </span>
         {:else if ws.id === "history" && historyCount > 0}
-          <span class="px-2 py-0.5 text-[10px] bg-surface-container-lowest text-outline font-bold rounded">
+          <span
+            class="px-2 py-0.5 text-[10px] bg-surface-container-lowest text-outline font-bold rounded"
+          >
             {historyCount}
           </span>
         {/if}
@@ -149,9 +157,13 @@
   </div>
 
   <!-- Bottom Workspace Status & Theme Switcher -->
-  <div class="p-3 px-3.5 border-t border-surface-container-high text-[11px] font-mono text-outline flex items-center justify-between">
+  <div
+    class="p-3 px-3.5 border-t border-surface-container-high text-[11px] font-mono text-outline flex items-center justify-between"
+  >
     <div class="flex items-center gap-1.5">
-      <span class="w-1.5 h-1.5 rounded-full {isScanning ? 'bg-primary animate-ping' : 'bg-tertiary'}"></span>
+      <span
+        class="w-1.5 h-1.5 rounded-full {isScanning ? 'bg-primary animate-ping' : 'bg-tertiary'}"
+      ></span>
       <span class="text-xs">{isScanning ? "Scanning..." : "Engine Ready"}</span>
     </div>
     <button

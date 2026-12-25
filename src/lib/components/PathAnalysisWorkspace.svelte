@@ -60,7 +60,9 @@
   let isAnalyzing = $state<boolean>(false);
   let analysisError = $state<string | null>(null);
   let results = $state<PathProbeResult[]>([]);
-  let filterCategory = $state<"all" | "content_only" | "status_200" | "status_403" | "status_3xx">("all");
+  let filterCategory = $state<"all" | "content_only" | "status_200" | "status_403" | "status_3xx">(
+    "all"
+  );
   let filterQuery = $state<string>("");
   let concurrency = $state<number>(20);
   let timeoutMs = $state<number>(2500);
@@ -128,7 +130,8 @@
       if (filterCategory === "content_only" && !item.has_content) return false;
       if (filterCategory === "status_200" && item.status !== 200) return false;
       if (filterCategory === "status_403" && item.status !== 403) return false;
-      if (filterCategory === "status_3xx" && (item.status < 300 || item.status >= 400)) return false;
+      if (filterCategory === "status_3xx" && (item.status < 300 || item.status >= 400))
+        return false;
 
       if (filterQuery.trim()) {
         const q = filterQuery.toLowerCase();
@@ -150,10 +153,7 @@
     savedWordlists.some((w) => w.id === selectedPreset && w.is_custom)
   );
 
-  async function invokeTauri<T>(
-    cmd: string,
-    args: Record<string, unknown> = {}
-  ): Promise<T> {
+  async function invokeTauri<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<T>(cmd, args);
   }
@@ -208,7 +208,7 @@
       results = probeResults;
     } catch (e: any) {
       console.warn("Backend analyze_paths failed, falling back to client fetch:", e);
-      analysisError = typeof e === "string" ? e : (e?.message || "Path probe execution failed.");
+      analysisError = typeof e === "string" ? e : e?.message || "Path probe execution failed.";
       try {
         await clientSideFallbackScan(url, parsedPaths);
       } catch {}
@@ -262,11 +262,14 @@
 
   function handlePresetChange() {
     if (selectedPreset === "sensitive") {
-      rawPathsText = "/.env\n/.git/config\n/config.json\n/backup.sql\n/swagger.json\n/phpinfo.php\n/api/v1\n/admin\n/login\n/robots.txt";
+      rawPathsText =
+        "/.env\n/.git/config\n/config.json\n/backup.sql\n/swagger.json\n/phpinfo.php\n/api/v1\n/admin\n/login\n/robots.txt";
     } else if (selectedPreset === "api") {
-      rawPathsText = "/api\n/api/v1\n/api/v2\n/api/docs\n/swagger\n/graphql\n/v1/users\n/v1/auth\n/healthz\n/metrics";
+      rawPathsText =
+        "/api\n/api/v1\n/api/v2\n/api/docs\n/swagger\n/graphql\n/v1/users\n/v1/auth\n/healthz\n/metrics";
     } else if (selectedPreset === "git") {
-      rawPathsText = "/.git/HEAD\n/.git/config\n/.git/index\n/.gitignore\n/.env.local\n/.env.production\n/backup.tar.gz\n/dump.sql";
+      rawPathsText =
+        "/.git/HEAD\n/.git/config\n/.git/index\n/.gitignore\n/.env.local\n/.env.production\n/backup.tar.gz\n/dump.sql";
     } else {
       // Find in savedWordlists or BUILTIN_WORDLISTS
       const foundSaved = savedWordlists.find((w) => w.id === selectedPreset);
@@ -352,9 +355,18 @@
   async function handleGenerateDynamic() {
     isGenerating = true;
     try {
-      const baseWords = genBaseWords.split(",").map((w) => w.trim()).filter(Boolean);
-      const directories = genDirs.split(",").map((d) => d.trim()).filter(Boolean);
-      const extensions = genExts.split(",").map((e) => e.trim().replace(/^\./, "")).filter(Boolean);
+      const baseWords = genBaseWords
+        .split(",")
+        .map((w) => w.trim())
+        .filter(Boolean);
+      const directories = genDirs
+        .split(",")
+        .map((d) => d.trim())
+        .filter(Boolean);
+      const extensions = genExts
+        .split(",")
+        .map((e) => e.trim().replace(/^\./, ""))
+        .filter(Boolean);
 
       const params: DynamicWordlistParams = {
         base_words: baseWords,
@@ -399,7 +411,8 @@
     if (status === 200) return "bg-tertiary-container/30 text-tertiary border-tertiary";
     if (status === 403 || status === 401) return "bg-error/20 text-error border-error";
     if (status >= 300 && status < 400) return "bg-secondary/20 text-secondary border-secondary";
-    if (status === 404) return "bg-surface-container-high text-outline border-surface-container-highest";
+    if (status === 404)
+      return "bg-surface-container-high text-outline border-surface-container-highest";
     return "bg-error/30 text-error border-error";
   }
 
@@ -426,9 +439,15 @@
 <div class="flex flex-col w-full gap-space-md max-w-7xl mx-auto pb-10">
   <!-- Toast Status Message Banner -->
   {#if statusMessage}
-    <div class="p-2.5 bg-tertiary/10 border border-tertiary/30 rounded text-xs text-tertiary font-mono flex items-center justify-between animate-fade-in">
+    <div
+      class="p-2.5 bg-tertiary/10 border border-tertiary/30 rounded text-xs text-tertiary font-mono flex items-center justify-between animate-fade-in"
+    >
       <span>{statusMessage}</span>
-      <button type="button" onclick={() => (statusMessage = null)} class="text-tertiary hover:opacity-75">
+      <button
+        type="button"
+        onclick={() => (statusMessage = null)}
+        class="text-tertiary hover:opacity-75"
+      >
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
@@ -436,7 +455,9 @@
 
   <!-- Error Banner -->
   {#if analysisError}
-    <div class="p-3 bg-surface-container-low border border-error/40 rounded flex items-center justify-between text-xs text-error font-mono">
+    <div
+      class="p-3 bg-surface-container-low border border-error/40 rounded flex items-center justify-between text-xs text-error font-mono"
+    >
       <div class="flex items-center gap-2">
         <AlertOctagon class="w-4 h-4 flex-shrink-0" />
         <span>{analysisError}</span>
@@ -452,26 +473,36 @@
   {/if}
 
   <!-- Scan Configuration & Engine Control Ribbon -->
-  <section class="w-full bg-surface-container-low rounded p-3 sm:p-4 flex flex-col gap-3 shadow-sm border border-surface-container-high">
+  <section
+    class="w-full bg-surface-container-low rounded p-3 sm:p-4 flex flex-col gap-3 shadow-sm border border-surface-container-high"
+  >
     <!-- Row 1: Target Host & Wordlist & Main Action -->
     <div class="flex flex-wrap items-center gap-2">
       <!-- Target Input Pill -->
-      <div class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[220px]">
-        <span class="font-mono text-[10px] text-outline uppercase tracking-wider font-semibold">Target:</span>
+      <div
+        class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[220px]"
+      >
+        <span class="font-mono text-[10px] text-outline uppercase tracking-wider font-semibold">
+          Target:
+        </span>
         <input
           type="text"
           bind:value={targetUrl}
           placeholder="https://api.target.com"
           class="bg-transparent font-mono text-xs text-on-surface outline-none w-full"
         />
-        <span class="flex items-center gap-1 px-1.5 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-mono text-[10px] ml-1">
+        <span
+          class="flex items-center gap-1 px-1.5 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-mono text-[10px] ml-1"
+        >
           <span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
           LIVE
         </span>
       </div>
 
       <!-- Wordlist Selector Dropdown -->
-      <div class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high max-w-full sm:max-w-xs">
+      <div
+        class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high max-w-full sm:max-w-xs"
+      >
         <span class="font-mono text-[10px] text-outline uppercase font-semibold">Wordlist:</span>
         <select
           bind:value={selectedPreset}
@@ -487,7 +518,10 @@
             {/each}
           </optgroup>
           {#if savedWordlists.filter((w) => w.is_custom).length > 0}
-            <optgroup label="Custom SQLite Wordlists" class="bg-surface-container-highest text-on-surface">
+            <optgroup
+              label="Custom SQLite Wordlists"
+              class="bg-surface-container-highest text-on-surface"
+            >
               {#each savedWordlists.filter((w) => w.is_custom) as cw}
                 <option value={cw.id}>{cw.name} ({cw.item_count})</option>
               {/each}
@@ -535,16 +569,20 @@
     </div>
 
     <!-- Row 2: Wordlist Tools & Scan Parameters -->
-    <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-surface-container-high text-xs font-mono">
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-surface-container-high text-xs font-mono"
+    >
       <!-- Left: Wordlist Tools -->
       <div class="flex items-center gap-1.5 flex-wrap">
         <button
           type="button"
           onclick={() => (showPathsEditor = !showPathsEditor)}
-          class="h-8 flex items-center gap-1.5 px-2.5 rounded font-mono text-xs border border-surface-container-high transition-colors cursor-pointer {showPathsEditor ? 'bg-surface-container-high text-on-surface font-semibold' : 'bg-surface-container-lowest text-outline hover:text-on-surface'}"
+          class="h-8 flex items-center gap-1.5 px-2.5 rounded font-mono text-xs border border-surface-container-high transition-colors cursor-pointer {showPathsEditor
+            ? 'bg-surface-container-high text-on-surface font-semibold'
+            : 'bg-surface-container-lowest text-outline hover:text-on-surface'}"
         >
           <FileText class="w-3.5 h-3.5" />
-          <span>{showPathsEditor ? 'Hide Paths' : 'Edit Paths'} ({parsedPaths.length})</span>
+          <span>{showPathsEditor ? "Hide Paths" : "Edit Paths"} ({parsedPaths.length})</span>
         </button>
 
         <button
@@ -594,14 +632,20 @@
         <div class="flex items-center gap-2">
           <Sliders class="w-3.5 h-3.5 text-outline" />
           <span class="text-outline uppercase text-[10px]">Workers:</span>
-          <span class="text-on-surface font-semibold font-mono text-xs w-5 text-right">{concurrency}</span>
+          <span class="text-on-surface font-semibold font-mono text-xs w-5 text-right">
+            {concurrency}
+          </span>
           <input
             class="w-24 h-1 cursor-pointer"
             max="50"
             min="1"
             type="range"
             bind:value={concurrency}
-            style="background: linear-gradient(to right, var(--color-secondary, #00e5ff) 0%, var(--color-secondary, #00e5ff) {((concurrency - 1) / 49) * 100}%, var(--color-surface-container-high, #333333) {((concurrency - 1) / 49) * 100}%, var(--color-surface-container-high, #333333) 100%);"
+            style="background: linear-gradient(to right, var(--color-secondary, #00e5ff) 0%, var(--color-secondary, #00e5ff) {((concurrency -
+              1) /
+              49) *
+              100}%, var(--color-surface-container-high, #333333) {((concurrency - 1) / 49) *
+              100}%, var(--color-surface-container-high, #333333) 100%);"
             title="Concurrency workers: {concurrency}"
           />
         </div>
@@ -609,7 +653,9 @@
         <!-- Timeout Selector -->
         <div class="flex items-center gap-1">
           <span class="text-outline uppercase text-[10px]">Timeout:</span>
-          <div class="bg-surface-container-lowest px-1.5 py-0.5 rounded border border-surface-container-high">
+          <div
+            class="bg-surface-container-lowest px-1.5 py-0.5 rounded border border-surface-container-high"
+          >
             <select
               bind:value={timeoutMs}
               class="bg-transparent text-on-surface focus:outline-none cursor-pointer border-0 text-xs font-mono"
@@ -639,16 +685,22 @@
     </div>
 
     <!-- Active Scan Dynamic Bar -->
-    <div class="w-full bg-surface-container-lowest rounded-full h-1.5 overflow-hidden flex border border-surface-container-high">
+    <div
+      class="w-full bg-surface-container-lowest rounded-full h-1.5 overflow-hidden flex border border-surface-container-high"
+    >
       <div
         class="bg-secondary h-full rounded-full transition-all duration-300"
-        style="width: {parsedPaths.length > 0 ? Math.min(100, Math.round((results.length / parsedPaths.length) * 100)) : 0}%;"
+        style="width: {parsedPaths.length > 0
+          ? Math.min(100, Math.round((results.length / parsedPaths.length) * 100))
+          : 0}%;"
       ></div>
     </div>
 
     <!-- Collapsible Paths Editor -->
     {#if showPathsEditor}
-      <div class="p-3 bg-surface-container-lowest border border-surface-container-high rounded flex flex-col gap-2 animate-fade-in">
+      <div
+        class="p-3 bg-surface-container-lowest border border-surface-container-high rounded flex flex-col gap-2 animate-fade-in"
+      >
         <div class="flex items-center justify-between text-xs font-mono text-outline">
           <span>Target Paths (1 per line, leading slash optional, # for comments):</span>
           <span>{parsedPaths.length} unique paths</span>
@@ -657,8 +709,7 @@
           bind:value={rawPathsText}
           rows="6"
           class="w-full bg-surface-container-low font-mono text-xs text-on-surface p-2.5 rounded border border-surface-container-high outline-none resize-y leading-relaxed"
-          placeholder="/.env&#10;/.git/config&#10;/admin"
-        ></textarea>
+          placeholder="/.env&#10;/.git/config&#10;/admin"></textarea>
       </div>
     {/if}
   </section>
@@ -666,58 +717,91 @@
   <!-- Telemetry Filter Tabs & Findings Summary Ribbon (Shown only when results exist) -->
   {#if results.length > 0}
     <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-      <div class="flex items-center gap-1 bg-surface-container-low p-1 rounded border border-surface-container-high flex-wrap">
+      <div
+        class="flex items-center gap-1 bg-surface-container-low p-1 rounded border border-surface-container-high flex-wrap"
+      >
         <button
           type="button"
           onclick={() => (filterCategory = "all")}
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory === 'all' ? 'bg-surface-container-high text-on-surface font-bold' : 'text-on-surface-variant hover:bg-surface-container'}"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory ===
+          'all'
+            ? 'bg-surface-container-high text-on-surface font-bold'
+            : 'text-on-surface-variant hover:bg-surface-container'}"
         >
           <span>All</span>
-          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-outline">{results.length}</span>
+          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-outline">
+            {results.length}
+          </span>
         </button>
 
         <button
           type="button"
           onclick={() => (filterCategory = "content_only")}
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory === 'content_only' ? 'bg-surface-container-high text-on-surface font-bold' : 'text-on-surface-variant hover:bg-surface-container'}"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory ===
+          'content_only'
+            ? 'bg-surface-container-high text-on-surface font-bold'
+            : 'text-on-surface-variant hover:bg-surface-container'}"
         >
           <span>With Content</span>
-          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-secondary font-semibold">{contentCount}</span>
+          <span
+            class="bg-surface-container-lowest px-1 py-0.2 rounded text-secondary font-semibold"
+          >
+            {contentCount}
+          </span>
         </button>
 
         <button
           type="button"
           onclick={() => (filterCategory = "status_200")}
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory === 'status_200' ? 'bg-surface-container-high text-on-surface font-bold' : 'text-on-surface-variant hover:bg-surface-container'}"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory ===
+          'status_200'
+            ? 'bg-surface-container-high text-on-surface font-bold'
+            : 'text-on-surface-variant hover:bg-surface-container'}"
         >
           <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
           <span>200 OK</span>
-          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-tertiary font-semibold">{status200Count}</span>
+          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-tertiary font-semibold">
+            {status200Count}
+          </span>
         </button>
 
         <button
           type="button"
           onclick={() => (filterCategory = "status_403")}
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory === 'status_403' ? 'bg-surface-container-high text-on-surface font-bold' : 'text-on-surface-variant hover:bg-surface-container'}"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory ===
+          'status_403'
+            ? 'bg-surface-container-high text-on-surface font-bold'
+            : 'text-on-surface-variant hover:bg-surface-container'}"
         >
           <span class="w-1.5 h-1.5 rounded-full bg-error"></span>
           <span>403 Forbidden</span>
-          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-error font-semibold">{status403Count}</span>
+          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-error font-semibold">
+            {status403Count}
+          </span>
         </button>
 
         <button
           type="button"
           onclick={() => (filterCategory = "status_3xx")}
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory === 'status_3xx' ? 'bg-surface-container-high text-on-surface font-bold' : 'text-on-surface-variant hover:bg-surface-container'}"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors {filterCategory ===
+          'status_3xx'
+            ? 'bg-surface-container-high text-on-surface font-bold'
+            : 'text-on-surface-variant hover:bg-surface-container'}"
         >
           <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
           <span>3xx Redirects</span>
-          <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-secondary font-semibold">{status3xxCount}</span>
+          <span
+            class="bg-surface-container-lowest px-1 py-0.2 rounded text-secondary font-semibold"
+          >
+            {status3xxCount}
+          </span>
         </button>
       </div>
 
       <!-- Search Query Input -->
-      <div class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high min-w-[200px]">
+      <div
+        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high min-w-[200px]"
+      >
         <Search class="w-3.5 h-3.5 text-outline" />
         <input
           type="text"
@@ -730,11 +814,15 @@
   {/if}
 
   <!-- Path Results Table with Inline Accordion -->
-  <div class="w-full bg-surface-container-low rounded overflow-hidden shadow-sm flex flex-col border border-surface-container-high">
+  <div
+    class="w-full bg-surface-container-low rounded overflow-hidden shadow-sm flex flex-col border border-surface-container-high"
+  >
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs border-collapse font-mono">
         <thead>
-          <tr class="bg-surface-container-high border-b border-surface-container-highest text-outline font-label-sm">
+          <tr
+            class="bg-surface-container-high border-b border-surface-container-highest text-outline font-label-sm"
+          >
             <th class="p-3">STATUS</th>
             <th class="p-3">PROBED TARGET PATH</th>
             <th class="p-3">SIZE</th>
@@ -753,7 +841,10 @@
                     <span>Probing {parsedPaths.length} paths across target web server...</span>
                   </div>
                 {:else}
-                  <span>No path probes match the selected filter. Click "START PATH RADAR" above to begin.</span>
+                  <span>
+                    No path probes match the selected filter. Click "START PATH RADAR" above to
+                    begin.
+                  </span>
                 {/if}
               </td>
             </tr>
@@ -761,10 +852,18 @@
             {#each filteredResults as item (item.path)}
               {@const fullUrl = `${targetUrl.replace(/\/+$/, "")}${item.path}`}
               {@const isExpanded = !!expandedPaths[item.path]}
-              <tr class="hover:bg-surface-container transition-colors {isExpanded ? 'bg-surface-container/60' : ''}">
+              <tr
+                class="hover:bg-surface-container transition-colors {isExpanded
+                  ? 'bg-surface-container/60'
+                  : ''}"
+              >
                 <!-- Status Badge -->
                 <td class="p-3 whitespace-nowrap">
-                  <span class="px-2 py-0.5 font-label-sm rounded uppercase font-semibold border {getStatusColor(item.status)}">
+                  <span
+                    class="px-2 py-0.5 font-label-sm rounded uppercase font-semibold border {getStatusColor(
+                      item.status
+                    )}"
+                  >
                     HTTP {item.status}
                   </span>
                 </td>
@@ -792,7 +891,9 @@
                       {item.path}
                     </button>
                     {#if item.has_content}
-                      <span class="px-1.5 py-0.2 text-[9px] font-bold uppercase bg-tertiary-container/20 text-tertiary border border-tertiary/40 rounded flex-shrink-0">
+                      <span
+                        class="px-1.5 py-0.2 text-[9px] font-bold uppercase bg-tertiary-container/20 text-tertiary border border-tertiary/40 rounded flex-shrink-0"
+                      >
                         CONTENT
                       </span>
                     {/if}
@@ -820,8 +921,12 @@
                     <button
                       type="button"
                       onclick={() => toggleExpand(item.path)}
-                      class="p-1 hover:bg-surface-container-high border border-surface-container-high text-outline hover:text-on-surface rounded cursor-pointer inline-flex items-center {isExpanded ? 'bg-surface-container-high text-on-surface' : ''}"
-                      title={isExpanded ? "Collapse inline preview" : "Expand inline content preview"}
+                      class="p-1 hover:bg-surface-container-high border border-surface-container-high text-outline hover:text-on-surface rounded cursor-pointer inline-flex items-center {isExpanded
+                        ? 'bg-surface-container-high text-on-surface'
+                        : ''}"
+                      title={isExpanded
+                        ? "Collapse inline preview"
+                        : "Expand inline content preview"}
                     >
                       <FileCode class="w-3.5 h-3.5" />
                     </button>
@@ -867,12 +972,20 @@
               {#if isExpanded}
                 <tr class="bg-surface-container-lowest border-b border-surface-container-highest">
                   <td colspan="6" class="p-space-md">
-                    <div class="border border-surface-container-high rounded bg-surface-container-low p-space-md flex flex-col gap-space-sm">
-                      <div class="flex items-center justify-between border-b border-surface-container-high pb-2">
+                    <div
+                      class="border border-surface-container-high rounded bg-surface-container-low p-space-md flex flex-col gap-space-sm"
+                    >
+                      <div
+                        class="flex items-center justify-between border-b border-surface-container-high pb-2"
+                      >
                         <div class="flex items-center gap-2">
                           <Terminal class="w-3.5 h-3.5 text-secondary" />
-                          <span class="font-code-inline text-xs font-bold text-on-surface">{fullUrl}</span>
-                          <span class="text-outline text-xs">({item.content_type || "unknown"})</span>
+                          <span class="font-code-inline text-xs font-bold text-on-surface">
+                            {fullUrl}
+                          </span>
+                          <span class="text-outline text-xs">
+                            ({item.content_type || "unknown"})
+                          </span>
                         </div>
                         <div class="flex items-center gap-2">
                           {#if item.body}
@@ -915,7 +1028,8 @@
 
                       <!-- Response Snippet Box -->
                       {#if item.body}
-                        <pre class="p-3 bg-surface-container-lowest rounded font-code-inline text-xs text-on-surface overflow-x-auto max-h-64 whitespace-pre-wrap break-all leading-relaxed select-text border border-surface-container-high">{item.body}</pre>
+                        <pre
+                          class="p-3 bg-surface-container-lowest rounded font-code-inline text-xs text-on-surface overflow-x-auto max-h-64 whitespace-pre-wrap break-all leading-relaxed select-text border border-surface-container-high">{item.body}</pre>
                       {:else}
                         <div class="p-4 text-center text-outline text-xs">
                           No body payload returned for HTTP {item.status}.
@@ -936,17 +1050,25 @@
 <!-- Save Custom Wordlist Modal -->
 {#if showSaveModal}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-fade-in">
-    <div class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-md w-full space-y-4 shadow-xl text-on-surface">
+    <div
+      class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-md w-full space-y-4 shadow-xl text-on-surface"
+    >
       <div class="flex items-center justify-between pb-2 border-b border-surface-container-high">
         <h3 class="font-bold text-sm uppercase font-mono">Save Custom Wordlist</h3>
-        <button type="button" onclick={() => (showSaveModal = false)} class="text-outline hover:text-on-surface">
+        <button
+          type="button"
+          onclick={() => (showSaveModal = false)}
+          class="text-outline hover:text-on-surface"
+        >
           <X class="w-4 h-4" />
         </button>
       </div>
 
       <div class="space-y-3 font-mono text-xs">
         <div>
-          <label for="save-wordlist-name" class="text-outline uppercase text-[11px] block mb-1">Wordlist Name</label>
+          <label for="save-wordlist-name" class="text-outline uppercase text-[11px] block mb-1">
+            Wordlist Name
+          </label>
           <input
             id="save-wordlist-name"
             type="text"
@@ -957,7 +1079,9 @@
         </div>
 
         <div>
-          <label for="save-wordlist-category" class="text-outline uppercase text-[11px] block mb-1">Category</label>
+          <label for="save-wordlist-category" class="text-outline uppercase text-[11px] block mb-1">
+            Category
+          </label>
           <select
             id="save-wordlist-category"
             bind:value={saveListCategory}
@@ -1000,20 +1124,28 @@
 <!-- Dynamic Permutation Generator Modal -->
 {#if showGenModal}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-fade-in">
-    <div class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-lg w-full space-y-4 shadow-xl text-on-surface">
+    <div
+      class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-lg w-full space-y-4 shadow-xl text-on-surface"
+    >
       <div class="flex items-center justify-between pb-2 border-b border-surface-container-high">
         <div class="flex items-center gap-2">
           <Wand2 class="w-4 h-4 text-primary" />
           <h3 class="font-bold text-sm uppercase font-mono">Dynamic Wordlist Generator</h3>
         </div>
-        <button type="button" onclick={() => (showGenModal = false)} class="text-outline hover:text-on-surface">
+        <button
+          type="button"
+          onclick={() => (showGenModal = false)}
+          class="text-outline hover:text-on-surface"
+        >
           <X class="w-4 h-4" />
         </button>
       </div>
 
       <div class="space-y-3 font-mono text-xs">
         <div>
-          <label for="gen-base-words" class="text-outline uppercase text-[11px] block mb-1">Base Keywords (comma-separated)</label>
+          <label for="gen-base-words" class="text-outline uppercase text-[11px] block mb-1">
+            Base Keywords (comma-separated)
+          </label>
           <input
             id="gen-base-words"
             type="text"
@@ -1023,7 +1155,9 @@
         </div>
 
         <div>
-          <label for="gen-directories" class="text-outline uppercase text-[11px] block mb-1">Prefix Directories (comma-separated)</label>
+          <label for="gen-directories" class="text-outline uppercase text-[11px] block mb-1">
+            Prefix Directories (comma-separated)
+          </label>
           <input
             id="gen-directories"
             type="text"
@@ -1033,7 +1167,9 @@
         </div>
 
         <div>
-          <label for="gen-extensions" class="text-outline uppercase text-[11px] block mb-1">Extensions (comma-separated)</label>
+          <label for="gen-extensions" class="text-outline uppercase text-[11px] block mb-1">
+            Extensions (comma-separated)
+          </label>
           <input
             id="gen-extensions"
             type="text"
@@ -1043,18 +1179,30 @@
         </div>
 
         <div class="flex items-center gap-6 pt-1 text-xs font-mono">
-          <label class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group">
+          <label
+            class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
+          >
             <input type="checkbox" bind:checked={genDotfiles} class="sr-only" />
-            <div class="w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors {genDotfiles ? 'bg-primary border-primary text-on-primary' : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}">
+            <div
+              class="w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors {genDotfiles
+                ? 'bg-primary border-primary text-on-primary'
+                : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
+            >
               {#if genDotfiles}
                 <Check class="w-2.5 h-2.5 stroke-[3]" />
               {/if}
             </div>
             <span>Include Dotfiles (e.g. .env, .git)</span>
           </label>
-          <label class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group">
+          <label
+            class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
+          >
             <input type="checkbox" bind:checked={genBackups} class="sr-only" />
-            <div class="w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors {genBackups ? 'bg-primary border-primary text-on-primary' : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}">
+            <div
+              class="w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors {genBackups
+                ? 'bg-primary border-primary text-on-primary'
+                : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
+            >
               {#if genBackups}
                 <Check class="w-2.5 h-2.5 stroke-[3]" />
               {/if}

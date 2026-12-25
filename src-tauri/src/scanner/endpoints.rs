@@ -92,7 +92,12 @@ pub async fn audit_endpoints(
     // 1. Run Pre-flight Probes Concurrently: /robots.txt, /.well-known/security.txt, and Soft-404 Baseline
     let robots_fut = async {
         if let Ok(robots_url) = base_url.join("/robots.txt") {
-            if let Ok(resp) = client.get(robots_url.as_str()).timeout(Duration::from_secs(4)).send().await {
+            if let Ok(resp) = client
+                .get(robots_url.as_str())
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await
+            {
                 if resp.status().is_success() {
                     return resp.text().await.ok();
                 }
@@ -103,7 +108,12 @@ pub async fn audit_endpoints(
 
     let sec_fut = async {
         if let Ok(sec_url) = base_url.join("/.well-known/security.txt") {
-            if let Ok(resp) = client.get(sec_url.as_str()).timeout(Duration::from_secs(4)).send().await {
+            if let Ok(resp) = client
+                .get(sec_url.as_str())
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await
+            {
                 if resp.status().is_success() {
                     return resp.text().await.ok();
                 }
@@ -229,15 +239,29 @@ pub async fn audit_endpoints(
             let norm_path = format!("/{}", clean.trim_start_matches('/'));
             if let Ok(probe_url) = base_url.join(&norm_path) {
                 report.scanned_paths_count += 1;
-                if let Ok(resp) = client.get(probe_url.as_str()).timeout(Duration::from_secs(4)).send().await {
+                if let Ok(resp) = client
+                    .get(probe_url.as_str())
+                    .timeout(Duration::from_secs(4))
+                    .send()
+                    .await
+                {
                     let status = resp.status().as_u16();
                     if status != 404 && status != 0 {
-                        let ct = resp.headers().get("content-type").and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
+                        let ct = resp
+                            .headers()
+                            .get("content-type")
+                            .and_then(|h| h.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
                         let final_url = resp.url().clone();
                         let body = resp.text().await.unwrap_or_default();
                         if !matches_baseline(&baseline, &ct, &body, &final_url, base_url) {
                             report.exposed_paths_count += 1;
-                            let sev = if status == 200 { Severity::Medium } else { Severity::Low };
+                            let sev = if status == 200 {
+                                Severity::Medium
+                            } else {
+                                Severity::Low
+                            };
                             findings.push(Finding {
                                 id: format!("custom_path_{}", clean.replace('/', "_")),
                                 title: format!("Discovered Exposed Path: {}", norm_path),
@@ -281,7 +305,12 @@ async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselinePro
         }
     };
 
-    let resp = match client.get(probe_url.as_str()).timeout(Duration::from_secs(4)).send().await {
+    let resp = match client
+        .get(probe_url.as_str())
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(_) => {
             return BaselineProbe {
@@ -303,7 +332,8 @@ async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselinePro
     let content_len = body.len();
     let title = extract_html_title(&body);
 
-    let is_soft_404 = status == 200 || status == 206 || (status < 400 && content_type.contains("html"));
+    let is_soft_404 =
+        status == 200 || status == 206 || (status < 400 && content_type.contains("html"));
 
     BaselineProbe {
         is_soft_404,

@@ -131,17 +131,27 @@ jobs:
       - name: Setup unprivileged build user
         run: |
           useradd -m builduser
-          echo "builduser ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
           chown -R builduser:builduser .
 
       - name: Verify Ubuntu .deb and build .pkg.tar.zst package
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG_NAME="${{ github.ref_name }}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid release tag format: $TAG_NAME"
+              exit 1
+            fi
             VERSION="${TAG_NAME#v}"
           else
             VERSION="$(jq -r '.version' src-tauri/tauri.conf.json)"
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid version format in tauri.conf.json: $VERSION"
+              exit 1
+            fi
           fi
 
           DEB_PATH="$(find ubuntu-bundle -maxdepth 1 -type f -name '*.deb' | head -n 1)"
@@ -165,19 +175,20 @@ jobs:
             echo "${EXPECTED_SHA256}  vuln-radar-bin-${VERSION}.deb" | sha256sum -c -
           )
 
-          su builduser -c "
-            set -euo pipefail
-            git config --global --add safe.directory '*'
-            cd packaging/aur/vuln-radar-bin
-            sed -i \"s/^pkgver=.*/pkgver=${VERSION}/\" PKGBUILD
-            updpkgsums
-            grep -qx \"sha256sums_x86_64=('${EXPECTED_SHA256}')\" PKGBUILD
-            if grep -q \"'SKIP'\" PKGBUILD; then
-              echo 'PKGBUILD still contains SKIP checksum!'
-              exit 1
-            fi
-            makepkg -f --nodeps
-          "
+          export VERSION EXPECTED_SHA256
+          su -w VERSION,EXPECTED_SHA256 -s /bin/bash builduser <<'EOF'
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          cd packaging/aur/vuln-radar-bin
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" PKGBUILD
+          updpkgsums
+          grep -qx "sha256sums_x86_64=('${EXPECTED_SHA256}')" PKGBUILD
+          if grep -q "'SKIP'" PKGBUILD; then
+            echo 'PKGBUILD still contains SKIP checksum!'
+            exit 1
+          fi
+          makepkg -f --nodeps
+          EOF
 
       - name: Stage Arch package artifact
         run: |
@@ -220,13 +231,24 @@ jobs:
 
       - name: Resolve release tag and version
         id: release-meta
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG_NAME="${{ github.ref_name }}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid release tag format: $TAG_NAME"
+              exit 1
+            fi
             VERSION="${TAG_NAME#v}"
           else
             VERSION="$(jq -r '.version' src-tauri/tauri.conf.json)"
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid version format in tauri.conf.json: $VERSION"
+              exit 1
+            fi
             TAG_NAME="v${VERSION}"
           fi
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
@@ -234,13 +256,17 @@ jobs:
           ls -la release-artifacts
 
       - name: Assemble Tauri updater latest.json
+        env:
+          RELEASE_VERSION: ${{ steps.release-meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.release-meta.outputs.tag }}
+          REPO_NAME: ${{ github.repository }}
         run: |
           set -euo pipefail
           python3 .github/scripts/generate_latest_json.py \
             --artifacts-dir release-artifacts \
-            --version "${{ steps.release-meta.outputs.version }}" \
-            --tag "${{ steps.release-meta.outputs.tag }}" \
-            --repo "${{ github.repository }}" \
+            --version "$RELEASE_VERSION" \
+            --tag "$RELEASE_TAG" \
+            --repo "$REPO_NAME" \
             --notes "See the assets below to download VulnRadar for your operating system." \
             --output release-artifacts/latest.json
           cat release-artifacts/latest.json
@@ -268,11 +294,16 @@ jobs:
             release-artifacts/SHA256SUMS
 
       - name: Publish GitHub Release atomically
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.release-meta.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG_NAME="${{ steps.release-meta.outputs.tag }}"
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG_NAME"
+            exit 1
+          fi
           gh release create "$TAG_NAME" release-artifacts/* \
             --draft \
             --title "VulnRadar ${TAG_NAME}" \
@@ -283,6 +314,8 @@ jobs:
     name: Publish to WinGet
     needs: publish-release
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Check WINGET_TOKEN availability
         id: check-token

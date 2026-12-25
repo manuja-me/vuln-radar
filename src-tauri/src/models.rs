@@ -318,7 +318,8 @@ mod tests {
             "updatedAt": "2026-09-27T00:00:00Z"
         }"#;
 
-        let rec: WordlistRecord = serde_json::from_str(json).expect("Failed to deserialize WordlistRecord");
+        let rec: WordlistRecord =
+            serde_json::from_str(json).expect("Failed to deserialize WordlistRecord");
         assert_eq!(rec.id, "wl_123");
         assert_eq!(rec.item_count, 2);
         assert!(rec.is_custom);
@@ -335,7 +336,8 @@ mod tests {
             "includeBackups": true
         }"#;
 
-        let params: DynamicWordlistParams = serde_json::from_str(json).expect("Failed to deserialize DynamicWordlistParams");
+        let params: DynamicWordlistParams =
+            serde_json::from_str(json).expect("Failed to deserialize DynamicWordlistParams");
         assert_eq!(params.base_words, vec!["admin", "api"]);
         assert!(params.include_dotfiles);
         assert!(params.include_backups);

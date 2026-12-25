@@ -1,6 +1,16 @@
 <script lang="ts">
   import type { ScanReport } from "$lib/types";
-  import { X, Download, Copy, Check, FileText, Code2, Table, Terminal, Printer } from "lucide-svelte";
+  import {
+    X,
+    Download,
+    Copy,
+    Check,
+    FileText,
+    Code2,
+    Table,
+    Terminal,
+    Printer,
+  } from "lucide-svelte";
 
   let {
     isOpen = false,
@@ -31,7 +41,18 @@
       return `"${clean.replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
     };
 
-    const header = ["ID", "Title", "Severity", "Category", "OWASP Category", "CVE", "Description", "Impact", "Remediation", "Evidence"].join(",");
+    const header = [
+      "ID",
+      "Title",
+      "Severity",
+      "Category",
+      "OWASP Category",
+      "CVE",
+      "Description",
+      "Impact",
+      "Remediation",
+      "Evidence",
+    ].join(",");
     const rows = rep.findings.map((f) => {
       return [
         escapeCsv(f.id),
@@ -83,7 +104,14 @@
 
   function downloadReport() {
     if (!report) return;
-    const ext = activeTab === "markdown" ? "md" : activeTab === "json" ? "json" : activeTab === "csv" ? "csv" : "sh";
+    const ext =
+      activeTab === "markdown"
+        ? "md"
+        : activeTab === "json"
+          ? "json"
+          : activeTab === "csv"
+            ? "csv"
+            : "sh";
     const mime =
       activeTab === "markdown"
         ? "text/markdown;charset=utf-8"
@@ -93,9 +121,11 @@
             ? "text/csv;charset=utf-8"
             : "text/x-sh;charset=utf-8";
 
-    let host = "target";
+    let host: string;
     try {
-      const urlToParse = report.target_url.startsWith("http") ? report.target_url : `https://${report.target_url}`;
+      const urlToParse = report.target_url.startsWith("http")
+        ? report.target_url
+        : `https://${report.target_url}`;
       host = new URL(urlToParse).hostname.replace(/[^a-zA-Z0-9.-]/g, "_");
     } catch {
       host = report.target_url.replace(/[^a-zA-Z0-9.-]/g, "_");
@@ -125,26 +155,45 @@
     aria-modal="true"
     tabindex="-1"
   >
-    <div class="bg-[var(--color-surface)] border border-[var(--color-hairline)] rounded-none w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-[var(--color-text-body)]">
+    <div
+      class="bg-[var(--color-surface)] border border-[var(--color-hairline)] rounded-none w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-[var(--color-text-body)]"
+    >
       <!-- Header -->
-      <div class="p-4 border-b border-[var(--color-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[var(--color-surface)]">
+      <div
+        class="p-4 border-b border-[var(--color-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[var(--color-surface)]"
+      >
         <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-none bg-[var(--color-canvas)] border border-[var(--color-hairline)] flex items-center justify-center text-[var(--color-signal-red)]">
+          <div
+            class="w-8 h-8 rounded-none bg-[var(--color-canvas)] border border-[var(--color-hairline)] flex items-center justify-center text-[var(--color-signal-red)]"
+          >
             <FileText class="w-4 h-4" />
           </div>
           <div>
-            <h2 class="text-xs font-black text-[var(--color-text-headline)] font-mono uppercase tracking-tight">Export & Share Security Report</h2>
-            <p class="text-[11px] text-[var(--color-text-muted)] font-mono truncate max-w-xs uppercase">{report.target_url}</p>
+            <h2
+              class="text-xs font-black text-[var(--color-text-headline)] font-mono uppercase tracking-tight"
+            >
+              Export & Share Security Report
+            </h2>
+            <p
+              class="text-[11px] text-[var(--color-text-muted)] font-mono truncate max-w-xs uppercase"
+            >
+              {report.target_url}
+            </p>
           </div>
         </div>
 
         <div class="flex items-center gap-2 self-end sm:self-auto">
           <!-- Format Tabs -->
-          <div class="flex bg-[var(--color-canvas)] p-0.5 rounded-none border border-[var(--color-hairline)]">
+          <div
+            class="flex bg-[var(--color-canvas)] p-0.5 rounded-none border border-[var(--color-hairline)]"
+          >
             <button
               type="button"
               onclick={() => (activeTab = "markdown")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab === 'markdown' ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
+              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              'markdown'
+                ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
             >
               <FileText class="w-3.5 h-3.5" />
               <span>MARKDOWN</span>
@@ -152,7 +201,10 @@
             <button
               type="button"
               onclick={() => (activeTab = "json")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab === 'json' ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
+              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              'json'
+                ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
             >
               <Code2 class="w-3.5 h-3.5" />
               <span>JSON</span>
@@ -160,7 +212,10 @@
             <button
               type="button"
               onclick={() => (activeTab = "csv")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab === 'csv' ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
+              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              'csv'
+                ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
             >
               <Table class="w-3.5 h-3.5" />
               <span>CSV</span>
@@ -168,7 +223,10 @@
             <button
               type="button"
               onclick={() => (activeTab = "curl")}
-              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab === 'curl' ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
+              class="px-2.5 py-1 text-xs font-mono font-bold uppercase rounded-none flex items-center gap-1.5 transition-colors cursor-pointer {activeTab ===
+              'curl'
+                ? 'bg-[var(--color-text-headline)] text-[var(--color-canvas)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)]'}"
             >
               <Terminal class="w-3.5 h-3.5" />
               <span>cURL</span>
@@ -188,14 +246,18 @@
 
       <!-- Preview Content -->
       <div class="flex-1 overflow-hidden p-4 flex flex-col bg-[var(--color-canvas)]">
-        <pre class="flex-1 p-3.5 bg-[var(--color-surface)] border border-[var(--color-hairline)] rounded-none text-xs font-mono text-[var(--color-text-headline)] overflow-auto whitespace-pre-wrap">{currentContent}</pre>
+        <pre
+          class="flex-1 p-3.5 bg-[var(--color-surface)] border border-[var(--color-hairline)] rounded-none text-xs font-mono text-[var(--color-text-headline)] overflow-auto whitespace-pre-wrap">{currentContent}</pre>
       </div>
 
       <!-- Footer / Actions -->
-      <div class="p-3.5 border-t border-[var(--color-hairline)] bg-[var(--color-surface)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div
+        class="p-3.5 border-t border-[var(--color-hairline)] bg-[var(--color-surface)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
         <div class="flex items-center gap-3">
           <div class="text-xs font-mono text-[var(--color-text-muted)] uppercase">
-            FORMAT: <strong class="text-[var(--color-text-headline)] font-bold">{activeTab}</strong> • {report.total_findings} FINDINGS
+            FORMAT: <strong class="text-[var(--color-text-headline)] font-bold">{activeTab}</strong>
+            • {report.total_findings} FINDINGS
           </div>
 
           {#if onOpenExecutiveReport}
@@ -234,7 +296,15 @@
             class="px-3.5 py-1.5 bg-[var(--color-text-headline)] hover:opacity-90 text-[var(--color-canvas)] font-mono font-bold uppercase rounded-none text-xs flex items-center gap-1.5 transition-opacity cursor-pointer"
           >
             <Download class="w-3.5 h-3.5" />
-            <span>DOWNLOAD .{activeTab === "markdown" ? "MD" : activeTab === "json" ? "JSON" : activeTab === "csv" ? "CSV" : "SH"}</span>
+            <span>
+              DOWNLOAD .{activeTab === "markdown"
+                ? "MD"
+                : activeTab === "json"
+                  ? "JSON"
+                  : activeTab === "csv"
+                    ? "CSV"
+                    : "SH"}
+            </span>
           </button>
         </div>
       </div>

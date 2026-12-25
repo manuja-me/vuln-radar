@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Finding } from "$lib/types";
+  import { CATEGORY_LABELS, type Finding } from "$lib/types";
   import SeverityBadge from "./SeverityBadge.svelte";
   import {
     ChevronDown,
@@ -12,23 +12,29 @@
     Check,
   } from "lucide-svelte";
 
-  let { finding }: { finding: Finding } = $props();
+  let { finding, targetUrl = "" }: { finding: Finding; targetUrl?: string } = $props();
   let expanded = $state(false);
-  let copiedEvidence = $state(false);
+  let copiedCurl = $state(false);
   let copiedRemediationText = $state(false);
   let copiedAiPrompt = $state(false);
+
+  const sanitizedTargetUrl = $derived.by(() => {
+    const raw = targetUrl?.trim() || "https://target.endpoint";
+    return raw.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  });
+
+  const pocCurl = $derived(`curl -i -s -k -X GET "${sanitizedTargetUrl}"`);
 
   function toggle() {
     expanded = !expanded;
   }
 
-  async function copyEvidence(e: MouseEvent) {
+  async function copyPocCurl(e: MouseEvent) {
     e.stopPropagation();
-    if (!finding.evidence) return;
     try {
-      await navigator.clipboard.writeText(finding.evidence);
-      copiedEvidence = true;
-      setTimeout(() => (copiedEvidence = false), 2000);
+      await navigator.clipboard.writeText(pocCurl);
+      copiedCurl = true;
+      setTimeout(() => (copiedCurl = false), 2000);
     } catch {}
   }
 
@@ -51,21 +57,6 @@
     } catch {}
   }
 
-  const categoryLabels: Record<string, string> = {
-    security_headers: "SECURITY HEADERS",
-    cookie_security: "COOKIE POLICY",
-    vulnerable_dependency: "DEPENDENCY VULNERABILITY",
-    information_disclosure: "INFO EXPOSURE",
-    tls_ssl: "TLS / CIPHERS",
-    cors_misconfiguration: "CORS CONFIG",
-    insecure_form: "FORM HYGIENE",
-    dom_security: "DOM INTEGRITY",
-    dns_email_security: "DNS & DMARC",
-    endpoint_exposure: "ENDPOINT DISCLOSURE",
-    port_exposure: "NETWORK PORT",
-    rce_risk: "RCE HEURISTIC",
-  };
-
   const severityBorders: Record<string, string> = {
     critical: "border-l-error",
     high: "border-l-primary-container",
@@ -84,7 +75,9 @@
 </script>
 
 <article
-  class="bg-surface-container-low border border-surface-container-high border-l-4 {severityBorders[finding.severity] || 'border-l-surface-container-high'} rounded-lg transition-colors overflow-hidden shadow-2xs"
+  class="bg-surface-container-low border border-surface-container-high border-l-4 {severityBorders[
+    finding.severity
+  ] || 'border-l-surface-container-high'} rounded-lg transition-colors overflow-hidden shadow-2xs"
 >
   <!-- Card Header Row -->
   <button
@@ -110,6 +103,9 @@
       <span class="font-bold text-primary text-xs">
         {cvssScores[finding.severity] || "CVSS 5.0"}
       </span>
+      <span class="text-[10px] text-on-surface-variant font-semibold hidden md:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
+        {CATEGORY_LABELS[finding.category]}
+      </span>
       <span class="text-[10px] text-outline font-semibold hidden sm:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
         {finding.owasp_category}
       </span>
@@ -125,7 +121,9 @@
 
   <!-- Expanded Section -->
   {#if expanded}
-    <div class="p-4 sm:p-5 border-t border-surface-container-high space-y-4 bg-surface-container-lowest">
+    <div
+      class="p-4 sm:p-5 border-t border-surface-container-high space-y-4 bg-surface-container-lowest"
+    >
       <p class="text-xs text-on-surface-variant leading-relaxed font-sans">
         {finding.description}
       </p>
@@ -135,57 +133,72 @@
         <div class="lg:col-span-6 flex flex-col gap-2.5">
           <div class="flex items-center justify-between text-[11px] font-mono text-outline">
             <span class="uppercase tracking-wider font-bold">Proof of Concept Probe</span>
-            {#if finding.evidence}
-              <button
-                type="button"
-                onclick={copyEvidence}
-                class="text-secondary hover:underline flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase cursor-pointer"
-              >
-                {#if copiedEvidence}
-                  <Check class="w-3 h-3 text-tertiary" />
-                  <span>COPIED REPRO</span>
-                {:else}
-                  <Copy class="w-3 h-3" />
-                  <span>COPY REPRO cURL</span>
-                {/if}
-              </button>
-            {/if}
+            <button
+              type="button"
+              onclick={copyPocCurl}
+              class="text-secondary hover:underline flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase cursor-pointer"
+            >
+              {#if copiedCurl}
+                <Check class="w-3 h-3 text-tertiary" />
+                <span>COPIED REPRO</span>
+              {:else}
+                <Copy class="w-3 h-3" />
+                <span>COPY REPRO cURL</span>
+              {/if}
+            </button>
           </div>
 
-          <div class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-on-surface overflow-x-auto leading-relaxed select-text">
+          <div
+            class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-on-surface overflow-x-auto leading-relaxed select-text"
+          >
             <span class="text-outline"># Diagnostic Security Assessment</span>
             <div class="text-on-surface mt-1 break-all">
-              curl -i -s -k -X GET "{finding.references?.[0] || 'https://target.endpoint'}"
+              {pocCurl}
             </div>
           </div>
 
           <span class="text-[10px] font-mono text-outline uppercase tracking-wider font-bold mt-1">
             Server Response Evidence
           </span>
-          <div class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-error overflow-x-auto leading-relaxed select-text max-h-48">
+          <div
+            class="bg-surface-container-low border border-surface-container-high rounded p-3 font-mono text-xs text-error overflow-x-auto leading-relaxed select-text max-h-48"
+          >
             {#if finding.evidence}
-              <pre class="whitespace-pre-wrap break-all font-mono"><code>{finding.evidence}</code></pre>
+              <pre class="whitespace-pre-wrap break-all font-mono"><code>{finding.evidence}</code
+                ></pre>
             {:else}
-              <span class="text-outline">No explicit payload evidence string recorded for this finding.</span>
+              <span class="text-outline">
+                No explicit payload evidence string recorded for this finding.
+              </span>
             {/if}
           </div>
         </div>
 
         <!-- Right Column: Remediation Blueprint & Configuration Patch -->
-        <div class="lg:col-span-6 flex flex-col justify-between gap-3 bg-surface-container-low p-4 rounded-lg border border-surface-container-high">
+        <div
+          class="lg:col-span-6 flex flex-col justify-between gap-3 bg-surface-container-low p-4 rounded-lg border border-surface-container-high"
+        >
           <div class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between">
-              <span class="text-[11px] font-mono text-on-surface font-bold uppercase tracking-wider">
+              <span
+                class="text-[11px] font-mono text-on-surface font-bold uppercase tracking-wider"
+              >
                 Remediation Blueprint
               </span>
-              <span class="px-2 py-0.5 text-[9px] font-mono bg-tertiary/10 text-tertiary border border-tertiary/30 rounded uppercase font-bold">
+              <span
+                class="px-2 py-0.5 text-[9px] font-mono bg-tertiary/10 text-tertiary border border-tertiary/30 rounded uppercase font-bold"
+              >
                 Safe Configuration Patch
               </span>
             </div>
 
             <!-- Impact Summary -->
-            <div class="text-[11px] font-sans text-on-surface-variant leading-relaxed bg-error/5 border border-error/20 rounded p-2.5">
-              <strong class="font-mono text-[10px] uppercase block mb-1 text-error">Security Impact:</strong>
+            <div
+              class="text-[11px] font-sans text-on-surface-variant leading-relaxed bg-error/5 border border-error/20 rounded p-2.5"
+            >
+              <strong class="font-mono text-[10px] uppercase block mb-1 text-error">
+                Security Impact:
+              </strong>
               {finding.impact}
             </div>
 
@@ -194,14 +207,18 @@
               <span class="font-mono text-[10px] text-outline uppercase font-bold">
                 Security Remediation Directive
               </span>
-              <div class="bg-surface-container-lowest border border-surface-container-high rounded p-3 font-mono text-xs text-tertiary overflow-x-auto leading-relaxed select-text max-h-40">
+              <div
+                class="bg-surface-container-lowest border border-surface-container-high rounded p-3 font-mono text-xs text-tertiary overflow-x-auto leading-relaxed select-text max-h-40"
+              >
                 <pre class="whitespace-pre-wrap break-all"><code>{finding.remediation}</code></pre>
               </div>
             </div>
           </div>
 
           <!-- Bottom Action Buttons in Blueprint -->
-          <div class="flex items-center justify-between pt-2.5 border-t border-surface-container-high">
+          <div
+            class="flex items-center justify-between pt-2.5 border-t border-surface-container-high"
+          >
             <button
               type="button"
               onclick={copyAiPrompt}

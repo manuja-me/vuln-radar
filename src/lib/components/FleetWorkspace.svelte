@@ -31,9 +31,7 @@
     onClose?: () => void;
   } = $props();
 
-  let rawUrls = $state(
-    "https://example.com\nhttps://httpbin.org\nhttp://testphp.vulnweb.com"
-  );
+  let rawUrls = $state("https://example.com\nhttps://httpbin.org\nhttp://testphp.vulnweb.com");
   let isRunning = $state(false);
   let batchError = $state<string | null>(null);
   let batchItems = $state<BatchScanItem[]>([]);
@@ -48,8 +46,7 @@
   });
 
   const completedCount = $derived(
-    batchItems.filter((i) => i.status === "completed" || i.status === "failed")
-      .length
+    batchItems.filter((i) => i.status === "completed" || i.status === "failed").length
   );
 
   const criticalTargetsCount = $derived(
@@ -78,10 +75,7 @@
     return batchItems;
   });
 
-  async function invokeTauri<T>(
-    cmd: string,
-    args: Record<string, unknown> = {}
-  ): Promise<T> {
+  async function invokeTauri<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<T>(cmd, args);
   }
@@ -163,9 +157,13 @@
 
 <div class="flex flex-col w-full gap-4 max-w-7xl mx-auto pb-10 flex-1 animate-fade-in">
   <!-- Top Workspace Header -->
-  <section class="bg-surface-container rounded-t-lg p-4 sm:p-5 flex items-center justify-between border border-surface-container-high border-b-0 shadow-xs">
+  <section
+    class="bg-surface-container rounded-t-lg p-4 sm:p-5 flex items-center justify-between border border-surface-container-high border-b-0 shadow-xs"
+  >
     <div class="flex items-center gap-3">
-      <div class="w-9 h-9 rounded bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary shrink-0">
+      <div
+        class="w-9 h-9 rounded bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary shrink-0"
+      >
         <Layers class="w-4 h-4" />
       </div>
       <div>
@@ -173,12 +171,15 @@
           <h2 class="text-sm font-black text-on-surface uppercase tracking-tight font-mono">
             Fleet Security Audit & Batch Surface Scanner
           </h2>
-          <span class="px-1.5 py-0.2 text-[10px] bg-surface-container-lowest text-outline rounded font-mono border border-surface-container-high uppercase font-bold">
+          <span
+            class="px-1.5 py-0.2 text-[10px] bg-surface-container-lowest text-outline rounded font-mono border border-surface-container-high uppercase font-bold"
+          >
             05 / FLEET
           </span>
         </div>
         <p class="text-xs text-outline font-mono mt-0.5">
-          Orchestrate sequential vulnerability reconnaissance across multiple web domains and services
+          Orchestrate sequential vulnerability reconnaissance across multiple web domains and
+          services
         </p>
       </div>
     </div>
@@ -197,20 +198,32 @@
   </section>
 
   <!-- Main Container -->
-  <div class="flex-1 flex flex-col gap-4 bg-surface-container-low border border-surface-container-high rounded-b-lg p-4 sm:p-6 shadow-sm">
+  <div
+    class="flex-1 flex flex-col gap-4 bg-surface-container-low border border-surface-container-high rounded-b-lg p-4 sm:p-6 shadow-sm"
+  >
     <!-- Top Configuration & Launch Card -->
-    <div class="bg-surface-container rounded-lg border border-surface-container-high p-4 sm:p-5 space-y-4">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-surface-container-high">
+    <div
+      class="bg-surface-container rounded-lg border border-surface-container-high p-4 sm:p-5 space-y-4"
+    >
+      <div
+        class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-surface-container-high"
+      >
         <div>
-          <h3 class="text-xs font-bold text-on-surface uppercase tracking-wider font-mono flex items-center gap-2">
+          <h3
+            class="text-xs font-bold text-on-surface uppercase tracking-wider font-mono flex items-center gap-2"
+          >
             <Globe class="w-3.5 h-3.5 text-primary" />
             <span>Target Inventory Queue</span>
-            <span class="px-1.5 py-0.2 text-[10px] bg-surface-container-lowest text-outline rounded border border-surface-container-high">
-              {parsedUrls.length} {parsedUrls.length === 1 ? "Target" : "Targets"}
+            <span
+              class="px-1.5 py-0.2 text-[10px] bg-surface-container-lowest text-outline rounded border border-surface-container-high"
+            >
+              {parsedUrls.length}
+              {parsedUrls.length === 1 ? "Target" : "Targets"}
             </span>
           </h3>
           <p class="text-[11px] text-outline font-mono mt-0.5">
-            Enter one domain or URL per line. Audits are processed sequentially to avoid socket exhaustion.
+            Enter one domain or URL per line. Audits are processed sequentially to avoid socket
+            exhaustion.
           </p>
         </div>
 
@@ -251,14 +264,24 @@
       <!-- Launch Bar & Options Info -->
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
         <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono text-outline">
-          <span class="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded border border-surface-container-high">
+          <span
+            class="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded border border-surface-container-high"
+          >
             <Sliders class="w-3 h-3 text-primary" />
             <span>Timeout: {options?.timeout_seconds ?? 15}s</span>
           </span>
-          <span class="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded border border-surface-container-high">
-            <span>Ports: {options?.enable_port_scan ? (options?.port_scan_profile || "top20") : "Disabled"}</span>
+          <span
+            class="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded border border-surface-container-high"
+          >
+            <span>
+              Ports: {options?.enable_port_scan
+                ? options?.port_scan_profile || "top20"
+                : "Disabled"}
+            </span>
           </span>
-          <span class="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded border border-surface-container-high">
+          <span
+            class="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded border border-surface-container-high"
+          >
             <span>Subdomains: {options?.include_subdomains ? "Enabled" : "Off"}</span>
           </span>
         </div>
@@ -282,7 +305,9 @@
 
     <!-- Error Banner -->
     {#if batchError}
-      <div class="p-3.5 bg-error/10 border border-error/30 rounded-lg text-error text-xs font-mono flex items-center gap-2.5 animate-fade-in">
+      <div
+        class="p-3.5 bg-error/10 border border-error/30 rounded-lg text-error text-xs font-mono flex items-center gap-2.5 animate-fade-in"
+      >
         <AlertOctagon class="w-4 h-4 shrink-0" />
         <span class="flex-1">{batchError}</span>
       </div>
@@ -298,13 +323,19 @@
               {isRunning ? "Fleet Audit in Progress..." : "Fleet Assessment Completed"}
             </span>
             <span>
-              {completedCount} / {batchItems.length} Audited ({batchItems.length > 0 ? Math.round((completedCount / batchItems.length) * 100) : 0}%)
+              {completedCount} / {batchItems.length} Audited ({batchItems.length > 0
+                ? Math.round((completedCount / batchItems.length) * 100)
+                : 0}%)
             </span>
           </div>
-          <div class="w-full bg-surface-container rounded h-2 overflow-hidden border border-surface-container-high">
+          <div
+            class="w-full bg-surface-container rounded h-2 overflow-hidden border border-surface-container-high"
+          >
             <div
               class="bg-primary h-full transition-all duration-300"
-              style="width: {batchItems.length > 0 ? (completedCount / batchItems.length) * 100 : 0}%"
+              style="width: {batchItems.length > 0
+                ? (completedCount / batchItems.length) * 100
+                : 0}%"
             ></div>
           </div>
         </div>
@@ -327,7 +358,11 @@
           </div>
           <div class="p-3 bg-surface-container rounded border border-surface-container-high">
             <div class="text-[10px] text-outline uppercase font-bold">Critical Targets</div>
-            <div class="text-xl font-black {criticalTargetsCount > 0 ? 'text-error' : 'text-on-surface'} mt-1">
+            <div
+              class="text-xl font-black {criticalTargetsCount > 0
+                ? 'text-error'
+                : 'text-on-surface'} mt-1"
+            >
               {criticalTargetsCount}
             </div>
           </div>
@@ -339,30 +374,42 @@
             <button
               type="button"
               onclick={() => (activeFilter = "all")}
-              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter === 'all' ? 'bg-on-surface text-surface-container-lowest' : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
+              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter ===
+              'all'
+                ? 'bg-on-surface text-surface-container-lowest'
+                : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
             >
               All ({batchItems.length})
             </button>
             <button
               type="button"
               onclick={() => (activeFilter = "completed")}
-              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter === 'completed' ? 'bg-on-surface text-surface-container-lowest' : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
+              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter ===
+              'completed'
+                ? 'bg-on-surface text-surface-container-lowest'
+                : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
             >
-              Completed ({batchItems.filter(i => i.status === 'completed').length})
+              Completed ({batchItems.filter((i) => i.status === "completed").length})
             </button>
             <button
               type="button"
               onclick={() => (activeFilter = "critical")}
-              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter === 'critical' ? 'bg-on-surface text-surface-container-lowest' : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
+              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter ===
+              'critical'
+                ? 'bg-on-surface text-surface-container-lowest'
+                : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
             >
               Critical ({criticalTargetsCount})
             </button>
             <button
               type="button"
               onclick={() => (activeFilter = "failed")}
-              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter === 'failed' ? 'bg-on-surface text-surface-container-lowest' : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
+              class="px-2.5 py-1 rounded uppercase font-bold transition-colors cursor-pointer {activeFilter ===
+              'failed'
+                ? 'bg-on-surface text-surface-container-lowest'
+                : 'bg-surface-container text-outline hover:text-on-surface border border-surface-container-high'}"
             >
-              Failed ({batchItems.filter(i => i.status === 'failed').length})
+              Failed ({batchItems.filter((i) => i.status === "failed").length})
             </button>
           </div>
 
@@ -381,12 +428,16 @@
         <!-- Target Results List -->
         <div class="space-y-2 max-h-[500px] overflow-y-auto">
           {#if filteredItems.length === 0}
-            <div class="p-8 text-center text-outline font-mono text-xs uppercase bg-surface-container rounded border border-surface-container-high">
+            <div
+              class="p-8 text-center text-outline font-mono text-xs uppercase bg-surface-container rounded border border-surface-container-high"
+            >
               No targets match the selected filter.
             </div>
           {:else}
             {#each filteredItems as item}
-              <div class="p-3.5 bg-surface-container rounded border border-surface-container-high flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono hover:border-surface-container-highest transition-colors">
+              <div
+                class="p-3.5 bg-surface-container rounded border border-surface-container-high flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono hover:border-surface-container-highest transition-colors"
+              >
                 <div class="flex items-center gap-3 min-w-0 flex-1">
                   {#if item.status === "scanning"}
                     <Loader2 class="w-4 h-4 text-primary animate-spin shrink-0" />
@@ -420,10 +471,14 @@
                         {item.error}
                       </div>
                     {:else if item.report}
-                      <div class="text-[11px] text-outline mt-0.5 flex flex-wrap items-center gap-2">
+                      <div
+                        class="text-[11px] text-outline mt-0.5 flex flex-wrap items-center gap-2"
+                      >
                         <span>{item.report.total_findings} findings</span>
                         {#if item.report.critical_count > 0}
-                          <span class="text-error font-bold">({item.report.critical_count} critical)</span>
+                          <span class="text-error font-bold">
+                            ({item.report.critical_count} critical)
+                          </span>
                         {/if}
                         {#if item.report.high_count > 0}
                           <span class="text-amber-400">({item.report.high_count} high)</span>
@@ -440,7 +495,11 @@
                 <!-- Score and Action Buttons -->
                 <div class="flex items-center gap-2.5 shrink-0 self-end md:self-auto">
                   {#if item.report}
-                    <span class="px-2 py-0.5 text-xs font-bold rounded {getScoreBadge(item.report.security_score)}">
+                    <span
+                      class="px-2 py-0.5 text-xs font-bold rounded {getScoreBadge(
+                        item.report.security_score
+                      )}"
+                    >
                       SCORE: {item.report.security_score}/100
                     </span>
 
@@ -460,9 +519,7 @@
                       Analyzing...
                     </span>
                   {:else}
-                    <span class="text-[11px] text-error font-bold uppercase">
-                      Audit Failed
-                    </span>
+                    <span class="text-[11px] text-error font-bold uppercase"> Audit Failed </span>
                   {/if}
                 </div>
               </div>
@@ -472,15 +529,21 @@
       </div>
     {:else}
       <!-- Empty State Guide -->
-      <div class="p-8 sm:p-12 text-center bg-surface-container rounded-lg border border-surface-container-high space-y-3 font-mono">
-        <div class="w-12 h-12 mx-auto rounded-full bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary">
+      <div
+        class="p-8 sm:p-12 text-center bg-surface-container rounded-lg border border-surface-container-high space-y-3 font-mono"
+      >
+        <div
+          class="w-12 h-12 mx-auto rounded-full bg-surface-container-lowest border border-surface-container-high flex items-center justify-center text-primary"
+        >
           <Layers class="w-6 h-6" />
         </div>
         <h4 class="text-sm font-bold text-on-surface uppercase tracking-wider">
           No Active Fleet Queue
         </h4>
         <p class="text-xs text-outline max-w-md mx-auto leading-relaxed">
-          Add target domains to the inventory above and click <strong class="text-on-surface">"Launch Fleet Audit"</strong> to begin comprehensive batch security analysis.
+          Add target domains to the inventory above and click <strong class="text-on-surface">
+            "Launch Fleet Audit"
+          </strong> to begin comprehensive batch security analysis.
         </p>
       </div>
     {/if}

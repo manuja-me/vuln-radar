@@ -2,32 +2,33 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
-
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    branches: [main]
 
 jobs:
   frontend:
-    name: Frontend Check & Build
+    name: Frontend Checks
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
+          cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Install dependencies
         run: npm ci
@@ -35,8 +36,26 @@ jobs:
       - name: Type-check frontend
         run: npm run check
 
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Prettier format check
+        run: npm run format:check
+
       - name: Build frontend
         run: npm run build
+
+      - name: Cargo Format Check
+        run: cargo fmt --check
+        working-directory: ./src-tauri
+
+      - name: Cargo Check
+        run: cargo check
+        working-directory: ./src-tauri
+
+      - name: Cargo Clippy
+        run: cargo clippy -- -D warnings
+        working-directory: ./src-tauri
 
   rust-tests:
     name: Rust Tests (${{ matrix.platform }})

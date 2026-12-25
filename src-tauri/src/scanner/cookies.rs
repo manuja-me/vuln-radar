@@ -37,7 +37,11 @@ pub fn analyze_cookies(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
         };
 
         let mut parts = cookie_str.split(';');
-        let cookie_name = parts.next().and_then(|p| p.split('=').next()).unwrap_or("unknown").trim();
+        let cookie_name = parts
+            .next()
+            .and_then(|p| p.split('=').next())
+            .unwrap_or("unknown")
+            .trim();
         let attrs: Vec<String> = parts.map(|p| p.trim().to_lowercase()).collect();
 
         let has_httponly = attrs.iter().any(|a| a == "httponly");

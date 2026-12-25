@@ -56,7 +56,10 @@ pub fn record_note(rec_type: &str, data: &str) -> &'static str {
 
 async fn query_doh(client: &Client, name: &str, record_type: &str) -> (Vec<DohAnswer>, bool, u64) {
     let start = std::time::Instant::now();
-    let cf_url = format!("https://cloudflare-dns.com/dns-query?name={}&type={}", name, record_type);
+    let cf_url = format!(
+        "https://cloudflare-dns.com/dns-query?name={}&type={}",
+        name, record_type
+    );
 
     if let Ok(resp) = client
         .get(&cf_url)
@@ -75,7 +78,10 @@ async fn query_doh(client: &Client, name: &str, record_type: &str) -> (Vec<DohAn
     }
 
     // Secondary fallback: Google Public DNS DoH (RFC 8484 JSON)
-    let google_url = format!("https://dns.google/resolve?name={}&type={}", name, record_type);
+    let google_url = format!(
+        "https://dns.google/resolve?name={}&type={}",
+        name, record_type
+    );
     if let Ok(resp) = client
         .get(&google_url)
         .header("accept", "application/dns-json")
@@ -118,7 +124,10 @@ fn dns_finding(
     .with_refs(refs)
 }
 
-pub async fn audit_dns_and_email_security(_client: &Client, domain: &str) -> (DnsSecurityReport, Vec<Finding>) {
+pub async fn audit_dns_and_email_security(
+    _client: &Client,
+    domain: &str,
+) -> (DnsSecurityReport, Vec<Finding>) {
     let clean_domain = domain.trim_start_matches("www.").to_lowercase();
     let mut report = DnsSecurityReport {
         domain: clean_domain.clone(),
@@ -134,7 +143,10 @@ pub async fn audit_dns_and_email_security(_client: &Client, domain: &str) -> (Dn
     };
     let mut findings = Vec::new();
 
-    if clean_domain.is_empty() || clean_domain == "localhost" || clean_domain.parse::<std::net::IpAddr>().is_ok() {
+    if clean_domain.is_empty()
+        || clean_domain == "localhost"
+        || clean_domain.parse::<std::net::IpAddr>().is_ok()
+    {
         return (report, findings);
     }
 
@@ -149,13 +161,13 @@ pub async fn audit_dns_and_email_security(_client: &Client, domain: &str) -> (Dn
     });
 
     let (a_res, aaaa_res, ns_res, mx_res, txt_res, dmarc_res, soa_res) = tokio::join!(
-        query_doh(&doh_client, &clean_domain, "A"),
-        query_doh(&doh_client, &clean_domain, "AAAA"),
-        query_doh(&doh_client, &clean_domain, "NS"),
-        query_doh(&doh_client, &clean_domain, "MX"),
-        query_doh(&doh_client, &clean_domain, "TXT"),
-        query_doh(&doh_client, &dmarc_query_name, "TXT"),
-        query_doh(&doh_client, &clean_domain, "SOA"),
+        query_doh(doh_client, &clean_domain, "A"),
+        query_doh(doh_client, &clean_domain, "AAAA"),
+        query_doh(doh_client, &clean_domain, "NS"),
+        query_doh(doh_client, &clean_domain, "MX"),
+        query_doh(doh_client, &clean_domain, "TXT"),
+        query_doh(doh_client, &dmarc_query_name, "TXT"),
+        query_doh(doh_client, &clean_domain, "SOA"),
     );
 
     let (a_answers, a_dnssec, a_lat) = a_res;
@@ -166,12 +178,19 @@ pub async fn audit_dns_and_email_security(_client: &Client, domain: &str) -> (Dn
     let (dmarc_answers, dmarc_dnssec, dmarc_lat) = dmarc_res;
     let (soa_answers, soa_dnssec, soa_lat) = soa_res;
 
-    report.dnssec_enabled = a_dnssec || aaaa_dnssec || ns_dnssec || mx_dnssec || txt_dnssec || dmarc_dnssec || soa_dnssec;
+    report.dnssec_enabled = a_dnssec
+        || aaaa_dnssec
+        || ns_dnssec
+        || mx_dnssec
+        || txt_dnssec
+        || dmarc_dnssec
+        || soa_dnssec;
 
-    let mut latencies: Vec<u64> = vec![a_lat, aaaa_lat, ns_lat, mx_lat, txt_lat, dmarc_lat, soa_lat]
-        .into_iter()
-        .filter(|&l| l > 0)
-        .collect();
+    let mut latencies: Vec<u64> =
+        vec![a_lat, aaaa_lat, ns_lat, mx_lat, txt_lat, dmarc_lat, soa_lat]
+            .into_iter()
+            .filter(|&l| l > 0)
+            .collect();
     if !latencies.is_empty() {
         latencies.sort_unstable();
         report.latency_ms = Some(latencies[latencies.len() / 2]);
@@ -229,7 +248,9 @@ pub async fn audit_dns_and_email_security(_client: &Client, domain: &str) -> (Dn
                 }
             }
 
-            if !all_records.iter().any(|r: &DnsRecord| r.name == name_str && r.record_type == type_str && r.data == clean_data) {
+            if !all_records.iter().any(|r: &DnsRecord| {
+                r.name == name_str && r.record_type == type_str && r.data == clean_data
+            }) {
                 all_records.push(DnsRecord {
                     name: name_str,
                     ttl: if ans.ttl > 0 { ans.ttl } else { 300 },
@@ -373,7 +394,13 @@ mod tests {
     #[test]
     fn test_record_note() {
         assert_eq!(record_note("A", "1.2.3.4"), "IPv4 Host Address");
-        assert_eq!(record_note("TXT", "v=spf1 -all"), "SPF Verification Directive");
-        assert_eq!(record_note("TXT", "v=DMARC1; p=reject"), "DMARC Conformance Policy");
+        assert_eq!(
+            record_note("TXT", "v=spf1 -all"),
+            "SPF Verification Directive"
+        );
+        assert_eq!(
+            record_note("TXT", "v=DMARC1; p=reject"),
+            "DMARC Conformance Policy"
+        );
     }
 }
