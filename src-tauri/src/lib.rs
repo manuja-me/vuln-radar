@@ -72,6 +72,12 @@ fn register_cancellation_token(
     (token, guard)
 }
 
+enum ProbeOutcome {
+    Result(PathProbeResult),
+    TlsError(String),
+    OtherError,
+}
+
 async fn run_blocking<F, T>(f: F) -> Result<T, String>
 where
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -99,6 +105,7 @@ async fn execute_path_analysis(
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
+    allow_insecure_tls: Option<bool>,
     cancel_token: CancellationToken,
     on_progress: Option<Arc<dyn Fn(PathProbeProgressEvent) + Send + Sync>>,
 ) -> Result<Vec<PathProbeResult>, String> {
@@ -109,6 +116,7 @@ async fn execute_path_analysis(
     const MAX_PATH_PROBE_BODY_BYTES: usize = 64 * 1024;
     let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
+    let insecure_tls = allow_insecure_tls.unwrap_or(false);
 
     let trimmed = target_url.trim();
     if trimmed.is_empty() {
@@ -138,15 +146,16 @@ async fn execute_path_analysis(
     let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
         .await
         .map_err(|e| e.to_string())?;
-    let base_client = crate::ssrf::build_pinned_client(&base_target, timeout, None, None, true)
-        .map_err(|e| e.to_string())?;
+    let base_client =
+        crate::ssrf::build_pinned_client(&base_target, timeout, None, None, insecure_tls)
+            .map_err(|e| e.to_string())?;
 
     let request_config = Arc::new(crate::ssrf::SafeRequestConfig {
         timeout,
         user_agent: None,
         custom_headers: reqwest::header::HeaderMap::new(),
         max_redirects: 3,
-        danger_accept_invalid_certs: true,
+        danger_accept_invalid_certs: insecure_tls,
     });
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
@@ -168,22 +177,25 @@ async fn execute_path_analysis(
         let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
         target_probe_url.set_path(&combined_path);
 
+        let base_url_str = base_url.to_string();
         let mut probe_target = base_target.clone();
         probe_target.url = target_probe_url;
-
         tasks.push(tokio::spawn(async move {
             let _permit = tokio::select! {
-                _ = child_token.cancelled() => return None,
-                permit = sem.acquire() => permit.ok()?,
+                _ = child_token.cancelled() => return ProbeOutcome::OtherError,
+                permit = sem.acquire() => match permit {
+                    Ok(p) => p,
+                    Err(_) => return ProbeOutcome::OtherError,
+                },
             };
 
             if child_token.is_cancelled() {
-                return None;
+                return ProbeOutcome::OtherError;
             }
 
             let start = std::time::Instant::now();
             let res = tokio::select! {
-                _ = child_token.cancelled() => return None,
+                _ = child_token.cancelled() => return ProbeOutcome::OtherError,
                 r = crate::ssrf::send_get_with_prevalidated_initial(
                     probe_target,
                     &client_clone,
@@ -203,7 +215,7 @@ async fn execute_path_analysis(
                         .unwrap_or("")
                         .to_string();
                     let body_bytes = tokio::select! {
-                        _ = child_token.cancelled() => return None,
+                        _ = child_token.cancelled() => return ProbeOutcome::OtherError,
                         bytes = scanner::http::read_bounded_bytes(resp, MAX_PATH_PROBE_BODY_BYTES) => {
                             bytes.unwrap_or_default()
                         }
@@ -219,7 +231,7 @@ async fn execute_path_analysis(
                         None
                     };
 
-                    Some(PathProbeResult {
+                    ProbeOutcome::Result(PathProbeResult {
                         path: clean_path,
                         status,
                         content_length: content_len,
@@ -230,16 +242,30 @@ async fn execute_path_analysis(
                         body,
                     })
                 }
-                Err(_) => None,
+                Err(crate::ssrf::SsrfFetchError::Transport(err)) => {
+                    if scanner::is_tls_error_message(&err) {
+                        ProbeOutcome::TlsError(scanner::format_tls_error_guidance(
+                            &base_url_str,
+                            &err,
+                        ))
+                    } else {
+                        ProbeOutcome::OtherError
+                    }
+                }
+                Err(crate::ssrf::SsrfFetchError::Policy(_)) => ProbeOutcome::OtherError,
             };
 
             if !child_token.is_cancelled() {
                 let completed = completed_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                let probe_res = match &item {
+                    ProbeOutcome::Result(r) => Some(r.clone()),
+                    _ => None,
+                };
                 if let Some(cb) = &progress_cb {
                     cb(PathProbeProgressEvent {
                         completed,
                         total,
-                        result: item.clone(),
+                        result: probe_res,
                         cancelled: false,
                     });
                 }
@@ -250,9 +276,18 @@ async fn execute_path_analysis(
     }
 
     let mut results = Vec::new();
+    let mut first_tls_error: Option<String> = None;
     for t in tasks {
-        if let Ok(Some(item)) = t.await {
-            results.push(item);
+        if let Ok(outcome) = t.await {
+            match outcome {
+                ProbeOutcome::Result(item) => results.push(item),
+                ProbeOutcome::TlsError(msg) => {
+                    if first_tls_error.is_none() {
+                        first_tls_error = Some(msg);
+                    }
+                }
+                ProbeOutcome::OtherError => {}
+            }
         }
     }
 
@@ -268,7 +303,10 @@ async fn execute_path_analysis(
         return Err(scanner::SCAN_CANCELLED_ERR.to_string());
     }
 
-    Ok(results)
+    match (results.is_empty(), first_tls_error) {
+        (true, Some(tls_err)) => Err(tls_err),
+        _ => Ok(results),
+    }
 }
 
 fn apply_saved_triage(db: &Database, report: &mut ScanReport) {
@@ -364,6 +402,7 @@ async fn analyze_paths(
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
+    allow_insecure_tls: Option<bool>,
 ) -> Result<Vec<PathProbeResult>, String> {
     let (cancel_token, _guard) = register_cancellation_token(&state.cancel_tokens, "paths");
     let app_handle = app.clone();
@@ -376,6 +415,7 @@ async fn analyze_paths(
         paths,
         timeout_seconds,
         concurrency,
+        allow_insecure_tls,
         cancel_token,
         Some(on_progress),
     )
@@ -1310,7 +1350,13 @@ pub fn run() {
                             bg_db.clone(),
                             due_targets,
                             DEFAULT_WATCHDOG_SCAN_CONCURRENCY,
-                            |url| async move { scanner::run_scan(&url, None).await },
+                            |url| async move {
+                                let monitor_opts = ScanOptions {
+                                    allow_insecure_tls: Some(false),
+                                    ..Default::default()
+                                };
+                                scanner::run_scan(&url, Some(monitor_opts)).await
+                            },
                             move |event, payload| {
                                 let _ = handle.emit(event, payload);
                             },
@@ -1744,6 +1790,7 @@ mod tests {
             ],
             Some(10),
             Some(2),
+            None,
             token,
             None,
         )
@@ -1837,7 +1884,7 @@ mod tests {
             }
         });
 
-        let results = analyze_paths(
+        let results = execute_path_analysis(
             format!("http://{}", addr),
             vec![
                 "/plain50m".to_string(),
@@ -1846,6 +1893,9 @@ mod tests {
             ],
             Some(5),
             Some(3),
+            None,
+            CancellationToken::new(),
+            None,
         )
         .await
         .unwrap();
@@ -1897,6 +1947,7 @@ mod tests {
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
+            None,
             CancellationToken::new(),
             None,
         )
@@ -1922,6 +1973,7 @@ mod tests {
             vec!["/latest/meta-data".to_string()],
             Some(2),
             Some(2),
+            None,
             CancellationToken::new(),
             None,
         )

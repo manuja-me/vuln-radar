@@ -54,6 +54,7 @@
     enable_port_scan: true,
     port_scan_profile: "top20",
     port_timeout_ms: 600,
+    allow_insecure_tls: false,
   });
 
   // Active Workspace Navigation View
