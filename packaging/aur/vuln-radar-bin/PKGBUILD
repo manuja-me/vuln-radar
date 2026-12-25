@@ -20,7 +20,8 @@ provides=("vuln-radar=${pkgver}")
 conflicts=('vuln-radar')
 options=(!debug !strip)
 source_x86_64=("${pkgname}-${pkgver}.deb::https://github.com/manuja-me/vuln-radar/releases/download/v${pkgver}/VulnRadar_${pkgver}_amd64.deb")
-sha256sums_x86_64=('SKIP')
+# Populated with the verified .deb SHA-256 by updpkgsums during release builds (fail-closed placeholder)
+sha256sums_x86_64=('0000000000000000000000000000000000000000000000000000000000000000')
 
 package() {
     # Extract package contents from Debian archive
