@@ -13,13 +13,13 @@ pub mod wordlists;
 use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
-    BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanDiffReport,
-    ScanOptions, ScanReport, ScanSummary, TriageRule, TriageStatus, TriageUpdateResult,
-    WordlistRecord,
+    BatchScanItem, BatchScanProgressEvent, DynamicWordlistParams, MonitorTarget,
+    PathAnalysisProgressEvent, PathProbeResult, ScanDiffReport, ScanOptions, ScanReport,
+    ScanSummary, TriageRule, TriageStatus, TriageUpdateResult, WordlistRecord,
 };
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 
 const DEFAULT_BATCH_SCAN_CONCURRENCY: usize = 4;
@@ -80,19 +80,23 @@ fn build_probe_url(base_url: &url::Url, clean_path: &str) -> url::Url {
     target_probe_url
 }
 
-#[tauri::command]
-async fn analyze_paths(
+async fn analyze_paths_with_progress<P>(
     target_url: String,
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
     allow_insecure_tls: Option<bool>,
-) -> Result<Vec<PathProbeResult>, String> {
+    mut on_progress: P,
+) -> Result<Vec<PathProbeResult>, String>
+where
+    P: FnMut(PathAnalysisProgressEvent),
+{
     let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
     let insecure_tls = allow_insecure_tls.unwrap_or(false);
     let base_url = normalize_and_sanitize_target_url(&target_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
+    let total = sanitized_paths.len();
 
     let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
         .await
@@ -110,7 +114,7 @@ async fn analyze_paths(
     });
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
-    let mut tasks = Vec::new();
+    let mut set = tokio::task::JoinSet::new();
 
     for clean_path in sanitized_paths {
         let sem = semaphore.clone();
@@ -121,9 +125,10 @@ async fn analyze_paths(
         let base_url_str = base_url.to_string();
         let mut probe_target = base_target.clone();
         probe_target.url = target_probe_url;
-        tasks.push(tokio::spawn(async move {
+
+        set.spawn(async move {
             let _permit = sem.acquire().await.ok();
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             let res = crate::ssrf::send_get_with_prevalidated_initial(
                 probe_target,
                 &client_clone,
@@ -185,15 +190,26 @@ async fn analyze_paths(
                 }
                 Err(crate::ssrf::SsrfFetchError::Policy(_)) => ProbeOutcome::OtherError,
             }
-        }));
+        });
     }
 
     let mut results = Vec::new();
+    let mut pending_batch = Vec::new();
+    let mut completed = 0usize;
+    let mut probes_since_emit = 0usize;
+    let mut last_emit = Instant::now();
     let mut first_tls_error: Option<String> = None;
-    for t in tasks {
-        if let Ok(outcome) = t.await {
+
+    while let Some(res) = set.join_next().await {
+        completed += 1;
+        probes_since_emit += 1;
+
+        if let Ok(outcome) = res {
             match outcome {
-                ProbeOutcome::Result(item) => results.push(item),
+                ProbeOutcome::Result(item) => {
+                    results.push(item.clone());
+                    pending_batch.push(item);
+                }
                 ProbeOutcome::TlsError(msg) => {
                     if first_tls_error.is_none() {
                         first_tls_error = Some(msg);
@@ -201,6 +217,21 @@ async fn analyze_paths(
                 }
                 ProbeOutcome::OtherError => {}
             }
+        }
+
+        let should_emit = probes_since_emit >= 5
+            || last_emit.elapsed() >= Duration::from_millis(150)
+            || completed == total;
+
+        if should_emit {
+            let batch = std::mem::take(&mut pending_batch);
+            on_progress(PathAnalysisProgressEvent {
+                completed,
+                total,
+                batch,
+            });
+            probes_since_emit = 0;
+            last_emit = Instant::now();
         }
     }
 
@@ -296,6 +327,28 @@ fn remove_triage_rule_and_recalculate(
 }
 
 #[tauri::command]
+async fn analyze_paths(
+    app: tauri::AppHandle,
+    target_url: String,
+    paths: Vec<String>,
+    timeout_seconds: Option<u64>,
+    concurrency: Option<usize>,
+    allow_insecure_tls: Option<bool>,
+) -> Result<Vec<PathProbeResult>, String> {
+    analyze_paths_with_progress(
+        target_url,
+        paths,
+        timeout_seconds,
+        concurrency,
+        allow_insecure_tls,
+        |event| {
+            let _ = app.emit("path_analysis_progress", event);
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 async fn fetch_path_body(
     target_url: String,
     path: String,
@@ -371,6 +424,7 @@ async fn scan_target(
     Ok(report)
 }
 
+#[cfg(test)]
 async fn execute_batch_scans<F, Fut>(
     db: Arc<Database>,
     urls: Vec<String>,
@@ -381,6 +435,22 @@ async fn execute_batch_scans<F, Fut>(
 where
     F: Fn(String, Option<ScanOptions>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<ScanReport, String>> + Send + 'static,
+{
+    execute_batch_scans_with_progress(db, urls, options, max_concurrency, scan_fn, |_| {}).await
+}
+
+async fn execute_batch_scans_with_progress<F, Fut, P>(
+    db: Arc<Database>,
+    urls: Vec<String>,
+    options: Option<ScanOptions>,
+    max_concurrency: usize,
+    scan_fn: F,
+    mut on_progress: P,
+) -> Vec<BatchScanItem>
+where
+    F: Fn(String, Option<ScanOptions>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<ScanReport, String>> + Send + 'static,
+    P: FnMut(BatchScanProgressEvent),
 {
     let targets: Vec<(usize, String)> = urls
         .into_iter()
@@ -468,8 +538,15 @@ where
 
     let mut indexed_results = Vec::with_capacity(total_targets);
     while let Some(joined) = join_set.join_next().await {
-        if let Ok(entry) = joined {
-            indexed_results.push(entry);
+        if let Ok((idx, item)) = joined {
+            let completed = indexed_results.len() + 1;
+            on_progress(BatchScanProgressEvent {
+                index: idx,
+                completed,
+                total: total_targets,
+                item: item.clone(),
+            });
+            indexed_results.push((idx, item));
         }
     }
 
@@ -586,16 +663,20 @@ async fn run_watchdog_cycle<F, Fut, E>(
 
 #[tauri::command]
 async fn scan_batch(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     urls: Vec<String>,
     options: Option<ScanOptions>,
 ) -> Result<Vec<BatchScanItem>, String> {
-    Ok(execute_batch_scans(
+    Ok(execute_batch_scans_with_progress(
         state.db.clone(),
         urls,
         options,
         DEFAULT_BATCH_SCAN_CONCURRENCY,
         |url, opts| async move { scanner::run_scan(&url, opts).await },
+        |event| {
+            let _ = app.emit("batch_scan_progress", event);
+        },
     )
     .await)
 }
@@ -1558,7 +1639,7 @@ mod tests {
         })
         .await;
 
-        let results = analyze_paths(
+        let results = analyze_paths_with_progress(
             base_url,
             vec![
                 "/missing".to_string(),
@@ -1568,6 +1649,7 @@ mod tests {
             Some(5),
             Some(4),
             None,
+            |_| {},
         )
         .await
         .expect("analyze_paths should succeed");
@@ -1688,7 +1770,7 @@ mod tests {
         });
 
         let base_url = format!("http://{}", addr);
-        let results = analyze_paths(
+        let results = analyze_paths_with_progress(
             base_url.clone(),
             vec![
                 "/plain50m".to_string(),
@@ -1698,6 +1780,7 @@ mod tests {
             Some(5),
             Some(3),
             None,
+            |_| {},
         )
         .await
         .unwrap();
@@ -1765,12 +1848,13 @@ mod tests {
         });
 
         let base_url = format!("http://127.0.0.1:{}", port);
-        let results = analyze_paths(
+        let results = analyze_paths_with_progress(
             base_url.clone(),
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
             None,
+            |_| {},
         )
         .await
         .expect("analyze_paths should succeed for explicit loopback target");
@@ -1803,12 +1887,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_analyze_paths_rejects_imds_target_directly() {
-        let res = analyze_paths(
+        let res = analyze_paths_with_progress(
             "http://[::ffff:169.254.169.254]/".to_string(),
             vec!["/latest/meta-data".to_string()],
             Some(2),
             Some(2),
             None,
+            |_| {},
         )
         .await;
         assert!(res.is_err());
@@ -2060,12 +2145,13 @@ mod tests {
         })
         .await;
 
-        let results = analyze_paths(
+        let results = analyze_paths_with_progress(
             base_url,
             vec!["/chunked".to_string()],
             Some(5),
             Some(1),
             None,
+            |_| {},
         )
         .await
         .expect("analyze_paths should succeed");
@@ -2156,9 +2242,10 @@ mod tests {
         .await;
 
         let paths: Vec<String> = (0..1000).map(|i| format!("/item-{}", i)).collect();
-        let results = analyze_paths(base_url, paths, Some(15), Some(50), None)
-            .await
-            .expect("benchmark analyze_paths should succeed");
+        let results =
+            analyze_paths_with_progress(base_url, paths, Some(15), Some(50), None, |_| {})
+                .await
+                .expect("benchmark analyze_paths should succeed");
 
         server_handle.abort();
 
@@ -2389,5 +2476,48 @@ mod tests {
 
         let history = temp_db.db.get_history().expect("load saved scans");
         assert_eq!(history.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_execute_batch_scans_emits_incremental_progress_events() {
+        let temp_db = TempDb::new("batch_progress");
+        let urls = vec![
+            "https://slow.example.test".to_string(),
+            "https://fast.example.test".to_string(),
+        ];
+
+        let mut events = Vec::new();
+        let results = execute_batch_scans_with_progress(
+            temp_db.db.clone(),
+            urls,
+            None,
+            DEFAULT_BATCH_SCAN_CONCURRENCY,
+            |url, _opts| async move {
+                if url.contains("slow") {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    Ok(mock_report("scan_slow", &url, 90, 0))
+                } else {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Ok(mock_report("scan_fast", &url, 85, 0))
+                }
+            },
+            |ev| events.push(ev),
+        )
+        .await;
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].url, "https://slow.example.test");
+        assert_eq!(results[1].url, "https://fast.example.test");
+
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].completed, 1);
+        assert_eq!(events[0].total, 2);
+        assert_eq!(events[0].index, 1);
+        assert_eq!(events[0].item.url, "https://fast.example.test");
+
+        assert_eq!(events[1].completed, 2);
+        assert_eq!(events[1].total, 2);
+        assert_eq!(events[1].index, 0);
+        assert_eq!(events[1].item.url, "https://slow.example.test");
     }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { BatchScanItem, ScanOptions, ScanReport } from "$lib/types";
+  import { onDestroy } from "svelte";
+  import type { BatchScanItem, BatchScanProgressEvent, ScanOptions, ScanReport } from "$lib/types";
   import {
     Layers,
     Play,
@@ -15,6 +16,7 @@
     Sliders,
     Sparkles,
     Trash2,
+    Clock,
     Download,
   } from "lucide-svelte";
 
@@ -83,6 +85,19 @@
     return batchItems;
   });
 
+  let unlistenBatchProgress: (() => void) | null = null;
+
+  function cleanupProgressListener() {
+    if (unlistenBatchProgress) {
+      unlistenBatchProgress();
+      unlistenBatchProgress = null;
+    }
+  }
+
+  onDestroy(() => {
+    cleanupProgressListener();
+  });
+
   async function invokeTauri<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<T>(cmd, args);
@@ -92,17 +107,42 @@
     const lines = parsedUrls;
     if (lines.length === 0 || isRunning) return;
 
+    cleanupProgressListener();
     isRunning = true;
     batchError = null;
     activeFilter = "all";
-    batchItems = lines.map((url) => ({
+    batchItems = lines.map((url, idx) => ({
       url,
-      status: "scanning",
+      status: idx < 4 ? "scanning" : "pending",
       report: null,
       error: null,
     }));
 
     try {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlistenBatchProgress = await listen<BatchScanProgressEvent>(
+          "batch_scan_progress",
+          (event) => {
+            const payload = event.payload;
+            if (!payload || typeof payload.index !== "number") return;
+            let promotedPending = false;
+            batchItems = batchItems.map((existing, idx) => {
+              if (idx === payload.index) {
+                return payload.item;
+              }
+              if (!promotedPending && existing.status === "pending") {
+                promotedPending = true;
+                return { ...existing, status: "scanning" };
+              }
+              return existing;
+            });
+          }
+        );
+      } catch (listenErr) {
+        console.warn("Could not subscribe to batch_scan_progress events:", listenErr);
+      }
+
       const results = await invokeTauri<BatchScanItem[]>("scan_batch", {
         urls: lines,
         options,
@@ -111,12 +151,17 @@
     } catch (e: any) {
       console.error("Batch scan error:", e);
       batchError = e?.message || String(e);
-      batchItems = batchItems.map((item) => ({
-        ...item,
-        status: "failed",
-        error: batchError,
-      }));
+      batchItems = batchItems.map((item) =>
+        item.status === "completed" || item.status === "failed"
+          ? item
+          : {
+              ...item,
+              status: "failed",
+              error: batchError,
+            }
+      );
     } finally {
+      cleanupProgressListener();
       isRunning = false;
     }
   }
@@ -502,6 +547,8 @@
                 <div class="flex items-center gap-3 min-w-0 flex-1">
                   {#if item.status === "scanning"}
                     <Loader2 class="w-4 h-4 text-primary animate-spin shrink-0" />
+                  {:else if item.status === "pending"}
+                    <Clock class="w-4 h-4 text-outline shrink-0" />
                   {:else if item.status === "completed"}
                     <CheckCircle2 class="w-4 h-4 text-emerald-400 shrink-0" />
                   {:else}
@@ -579,6 +626,8 @@
                     <span class="text-[11px] text-primary font-bold uppercase animate-pulse">
                       Analyzing...
                     </span>
+                  {:else if item.status === "pending"}
+                    <span class="text-[11px] text-outline font-bold uppercase">Queued</span>
                   {:else}
                     <span class="text-[11px] text-error font-bold uppercase"> Audit Failed </span>
                   {/if}

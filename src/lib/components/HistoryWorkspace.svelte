@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ScanDiffReport, ScanSummary } from "$lib/types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import ScanDiffView from "./ScanDiffView.svelte";
   import {
     AlertCircle,
@@ -31,6 +32,7 @@
     onExportDiffMarkdown?: (diffReport: ScanDiffReport) => Promise<string>;
   } = $props();
 
+  let pendingDeleteScan = $state<ScanSummary | null>(null);
   let baselineId = $state<string | null>(null);
   let targetId = $state<string | null>(null);
   let activeDiff = $state<ScanDiffReport | null>(null);
@@ -150,6 +152,13 @@
     }
     compareError = null;
     onDeleteScan?.(id);
+  }
+
+  function confirmDeleteScan() {
+    if (!pendingDeleteScan || !onDeleteScan) return;
+    const id = pendingDeleteScan.id;
+    pendingDeleteScan = null;
+    handleDelete(id);
   }
 
   function handleClearAll() {
@@ -405,9 +414,10 @@
               {#if onDeleteScan}
                 <button
                   type="button"
-                  onclick={() => handleDelete(item.id)}
+                  onclick={() => (pendingDeleteScan = item)}
                   class="p-1 text-outline hover:text-error rounded cursor-pointer"
                   title="Delete scan"
+                  aria-label={`Delete scan for ${item.target_url}`}
                 >
                   <X class="w-4 h-4" />
                 </button>
@@ -419,3 +429,16 @@
     {/if}
   {/if}
 </div>
+
+<ConfirmDialog
+  isOpen={pendingDeleteScan !== null}
+  title="Delete Scan Record"
+  message={pendingDeleteScan
+    ? `Permanently delete the scan record for "${pendingDeleteScan.target_url}" from ${new Date(pendingDeleteScan.scanned_at).toLocaleString()}? This action cannot be undone.`
+    : ""}
+  confirmLabel="Delete Scan"
+  cancelLabel="Cancel"
+  variant="danger"
+  onConfirm={confirmDeleteScan}
+  onCancel={() => (pendingDeleteScan = null)}
+/>

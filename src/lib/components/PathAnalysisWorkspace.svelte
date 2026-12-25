@@ -1,7 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import AccessibleCheckbox from "./AccessibleCheckbox.svelte";
-  import type { PathProbeResult, WordlistRecord, DynamicWordlistParams } from "$lib/types";
+  import type {
+    PathAnalysisProgressEvent,
+    PathProbeResult,
+    WordlistRecord,
+    DynamicWordlistParams,
+  } from "$lib/types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import ModalDialog from "./ModalDialog.svelte";
   import FormField from "./ui/FormField.svelte";
   import IconButton from "./ui/IconButton.svelte";
@@ -58,6 +64,22 @@
   let isAnalyzing = $state<boolean>(false);
   let analysisError = $state<string | null>(null);
   let results = $state<PathProbeResult[]>([]);
+  let completedProbes = $state<number>(0);
+  let totalProbes = $state<number>(0);
+  let pendingDeleteWordlist = $state<WordlistRecord | null>(null);
+  let isDeletingWordlist = $state<boolean>(false);
+  let unlistenPathProgress: (() => void) | null = null;
+
+  function cleanupProgressListener() {
+    if (unlistenPathProgress) {
+      unlistenPathProgress();
+      unlistenPathProgress = null;
+    }
+  }
+
+  onDestroy(() => {
+    cleanupProgressListener();
+  });
   let filterCategory = $state<"all" | "content_only" | "status_200" | "status_403" | "status_3xx">(
     "all"
   );
@@ -237,16 +259,27 @@
     } catch {}
   }
 
-  async function handleDeleteCustomPreset() {
+  function requestDeleteCustomPreset() {
     const target = savedWordlists.find((w) => w.id === selectedPreset && w.is_custom);
     if (!target) return;
+    pendingDeleteWordlist = target;
+  }
+
+  async function confirmDeleteCustomPreset() {
+    if (!pendingDeleteWordlist) return;
+    const target = pendingDeleteWordlist;
+    isDeletingWordlist = true;
     try {
       await deleteWordlistFromBackend(target.id);
       savedWordlists = savedWordlists.filter((w) => w.id !== target.id);
       selectedPreset = "sensitive";
       handlePresetChange();
+      pendingDeleteWordlist = null;
+      showToastMsg(`Deleted custom wordlist "${target.name}"`);
     } catch (e) {
       console.error("Failed to delete custom wordlist:", e);
+    } finally {
+      isDeletingWordlist = false;
     }
   }
 
@@ -258,9 +291,12 @@
       targetUrl = url;
     }
 
+    cleanupProgressListener();
     isAnalyzing = true;
     analysisError = null;
     results = [];
+    completedProbes = 0;
+    totalProbes = parsedPaths.length;
     expandedPaths = {};
     fetchedBodies = {};
     loadingBodyPaths = {};
@@ -268,7 +304,36 @@
     activeScanUrl = url;
     scanGeneration += 1;
 
+    const seenPaths = new Set<string>();
+
     try {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlistenPathProgress = await listen<PathAnalysisProgressEvent>(
+          "path_analysis_progress",
+          (event) => {
+            const payload = event.payload;
+            if (!payload) return;
+            completedProbes = payload.completed;
+            totalProbes = payload.total;
+            if (payload.batch && payload.batch.length > 0) {
+              const incoming: PathProbeResult[] = [];
+              for (const item of payload.batch) {
+                if (!seenPaths.has(item.path)) {
+                  seenPaths.add(item.path);
+                  incoming.push(item);
+                }
+              }
+              if (incoming.length > 0) {
+                results = [...results, ...incoming];
+              }
+            }
+          }
+        );
+      } catch (listenErr) {
+        console.warn("Could not subscribe to path_analysis_progress events:", listenErr);
+      }
+
       const probeResults = await invokeTauri<PathProbeResult[]>("analyze_paths", {
         targetUrl: url,
         paths: parsedPaths,
@@ -277,6 +342,7 @@
         allowInsecureTls,
       });
       results = probeResults;
+      completedProbes = totalProbes;
     } catch (e: any) {
       const errMsg = typeof e === "string" ? e : e?.message || "Path probe execution failed.";
       analysisError = errMsg;
@@ -289,6 +355,7 @@
         } catch {}
       }
     } finally {
+      cleanupProgressListener();
       isAnalyzing = false;
     }
   }
@@ -348,6 +415,8 @@
   async function clientSideFallbackScan(baseUrl: string, paths: string[]) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const probeResults: PathProbeResult[] = [];
+    totalProbes = paths.length;
+    completedProbes = 0;
 
     for (const p of paths) {
       const fullUrl = `${cleanBase}${p}`;
@@ -384,7 +453,7 @@
 
         const hasContent = contentLen > 0 && isFound;
 
-        probeResults.push({
+        const item: PathProbeResult = {
           path: p,
           status,
           content_length: contentLen,
@@ -393,8 +462,11 @@
           has_content: hasContent,
           is_found: isFound,
           body: hasContent ? body : null,
-        });
+        };
+        probeResults.push(item);
+        results = [...probeResults];
       } catch {}
+      completedProbes += 1;
     }
     if (probeResults.length > 0) {
       results = probeResults;
@@ -693,7 +765,7 @@
               </optgroup>
               {#if customWordlists.length > 0}
                 <optgroup
-                  label="Custom SQLite Wordlists"
+                  label="Custom Saved Wordlists"
                   class="bg-surface-container-highest text-on-surface"
                 >
                   {#each customWordlists as cw}
@@ -708,7 +780,7 @@
           <IconButton
             label="Delete selected custom wordlist"
             title="Delete this custom wordlist"
-            onclick={handleDeleteCustomPreset}
+            onclick={requestDeleteCustomPreset}
             class="p-1 hover:bg-error/20 text-error rounded border border-error/30 transition-colors cursor-pointer ml-1"
           >
             <Trash2 class="w-3.5 h-3.5" />
@@ -736,7 +808,7 @@
       >
         {#if isAnalyzing}
           <RefreshCw class="w-3.5 h-3.5 animate-spin" />
-          <span>Scanning ({results.length}/{parsedPaths.length})</span>
+          <span>Scanning ({completedProbes}/{totalProbes || parsedPaths.length})</span>
         {:else}
           <Play class="w-3.5 h-3.5 fill-current" />
           <span>Start Path Radar ({parsedPaths.length})</span>
@@ -909,8 +981,8 @@
     >
       <div
         class="bg-secondary h-full rounded-full transition-all duration-300"
-        style="width: {parsedPaths.length > 0
-          ? Math.min(100, Math.round((results.length / parsedPaths.length) * 100))
+        style="width: {(totalProbes || parsedPaths.length) > 0
+          ? Math.min(100, Math.round((completedProbes / (totalProbes || parsedPaths.length)) * 100))
           : 0}%;"
       ></div>
     </div>
@@ -1501,3 +1573,17 @@
     </div>
   </div>
 </ModalDialog>
+
+<ConfirmDialog
+  isOpen={pendingDeleteWordlist !== null}
+  title="Delete Custom Wordlist"
+  message={pendingDeleteWordlist
+    ? `Permanently delete custom wordlist "${pendingDeleteWordlist.name}" (${pendingDeleteWordlist.item_count} paths)? This action cannot be undone.`
+    : ""}
+  confirmLabel="Delete Wordlist"
+  cancelLabel="Cancel"
+  variant="danger"
+  isLoading={isDeletingWordlist}
+  onConfirm={confirmDeleteCustomPreset}
+  onCancel={() => (pendingDeleteWordlist = null)}
+/>

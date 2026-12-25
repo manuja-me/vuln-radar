@@ -398,6 +398,21 @@ pub struct BatchScanItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchScanProgressEvent {
+    pub index: usize,
+    pub completed: usize,
+    pub total: usize,
+    pub item: BatchScanItem,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PathAnalysisProgressEvent {
+    pub completed: usize,
+    pub total: usize,
+    pub batch: Vec<PathProbeResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WordlistRecord {
     pub id: String,
     pub name: String,

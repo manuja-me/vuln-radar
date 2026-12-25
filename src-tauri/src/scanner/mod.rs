@@ -538,12 +538,19 @@ pub async fn run_scan(
         }
     };
 
-    let custom_paths_slice = opts
+    let resolved_wordlist_paths = opts
         .wordlist_config
         .as_ref()
-        .map(|wc| wc.custom_paths.as_slice());
-    let endpoints_fut =
-        async { endpoints::audit_endpoints(&target_client, &parsed_url, custom_paths_slice).await };
+        .map(crate::wordlists::resolve_wordlist_paths)
+        .filter(|paths| !paths.is_empty());
+    let endpoints_fut = async {
+        endpoints::audit_endpoints(
+            &target_client,
+            &parsed_url,
+            resolved_wordlist_paths.as_deref(),
+        )
+        .await
+    };
 
     let port_scan_enabled = opts.enable_port_scan.unwrap_or(true);
     let port_profile = opts
@@ -1165,6 +1172,92 @@ mod tests {
             assert!(!lower.contains("scan-secret-jwt"));
             assert!(!lower.contains("scan-api-key-999"));
         }
+    }
+
+    #[tokio::test]
+    async fn test_scan_probes_selected_wordlist_ids() {
+        use crate::models::WordlistConfig;
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requested_paths: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let paths_clone = requested_paths.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let paths = paths_clone.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    if let Ok(n) = stream.read(&mut buf).await {
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let req_path = req
+                            .lines()
+                            .next()
+                            .and_then(|l| l.split_whitespace().nth(1))
+                            .unwrap_or("/")
+                            .to_string();
+                        paths.lock().unwrap().push(req_path.clone());
+
+                        let (status, body) = if req_path == "/" {
+                            (
+                                "200 OK",
+                                "<html><head><title>Home</title></head><body>ok</body></html>",
+                            )
+                        } else if req_path == "/graphql" {
+                            ("200 OK", "{\"data\":{\"__schema\":{}}}")
+                        } else {
+                            ("404 Not Found", "not found")
+                        };
+
+                        let resp = format!(
+                            "HTTP/1.1 {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            status,
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                    }
+                });
+            }
+        });
+
+        let opts = ScanOptions {
+            timeout_seconds: Some(3),
+            include_subdomains: Some(false),
+            enable_port_scan: Some(false),
+            wordlist_config: Some(WordlistConfig {
+                selected_ids: vec!["api_documentation".to_string()],
+                custom_paths: vec!["/custom-healthz".to_string()],
+                active_preset: "custom".to_string(),
+            }),
+            ..Default::default()
+        };
+
+        let target = format!("http://127.0.0.1:{}", port);
+        let report = run_scan(&target, Some(opts)).await.unwrap();
+        server.abort();
+
+        let probed = requested_paths.lock().unwrap().clone();
+        assert!(
+            probed.iter().any(|p| p == "/graphql"),
+            "Expected /graphql from api_documentation wordlist to be probed, got: {:?}",
+            probed
+        );
+        assert!(
+            probed.iter().any(|p| p == "/custom-healthz"),
+            "Expected /custom-healthz from custom_paths to be probed, got: {:?}",
+            probed
+        );
+        assert!(
+            report.findings.iter().any(|f| f.title.contains("/graphql")),
+            "Expected finding for exposed /graphql path"
+        );
     }
 
     #[tokio::test]
