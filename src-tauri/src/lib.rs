@@ -2,8 +2,10 @@
 
 pub mod db;
 pub mod models;
+pub mod sarif;
 pub mod scanner;
 pub mod server;
+pub mod ssrf;
 pub mod wordlists;
 
 use chrono::{Duration as ChronoDuration, Utc};
@@ -27,14 +29,14 @@ pub struct AppState {
 
 const PATH_PROBE_BODY_CAP: usize = 65_536;
 
-fn build_probe_client(timeout_seconds: Option<u64>) -> Result<reqwest::Client, String> {
-    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::limited(3))
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| e.to_string())
+async fn run_blocking<F, T>(f: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn normalize_and_sanitize_target_url(target_url: &str) -> Result<url::Url, String> {
@@ -42,12 +44,13 @@ fn normalize_and_sanitize_target_url(target_url: &str) -> Result<url::Url, Strin
     if trimmed.is_empty() {
         return Err("Target URL cannot be empty.".to_string());
     }
-    let had_explicit_scheme = trimmed.starts_with("http://") || trimmed.starts_with("https://");
+    let lower_trimmed = trimmed.to_ascii_lowercase();
+    let had_explicit_scheme =
+        lower_trimmed.starts_with("http://") || lower_trimmed.starts_with("https://");
     let candidate_url = if !had_explicit_scheme {
-        let lower = trimmed.to_lowercase();
-        let scheme = match lower.starts_with("localhost")
-            || lower.starts_with("127.0.0.1")
-            || lower.contains(':')
+        let scheme = match lower_trimmed.starts_with("localhost")
+            || lower_trimmed.starts_with("127.0.0.1")
+            || lower_trimmed.contains(':')
         {
             true => "http",
             false => "https",
@@ -75,27 +78,51 @@ async fn analyze_paths(
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
 ) -> Result<Vec<PathProbeResult>, String> {
+    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
-    let client = build_probe_client(timeout_seconds)?;
     let base_url = normalize_and_sanitize_target_url(&target_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
+
+    let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
+        .await
+        .map_err(|e| e.to_string())?;
+    let base_client = crate::ssrf::build_pinned_client(&base_target, timeout, None, None, true)
+        .map_err(|e| e.to_string())?;
+
+    let request_config = Arc::new(crate::ssrf::SafeRequestConfig {
+        timeout,
+        user_agent: None,
+        custom_headers: reqwest::header::HeaderMap::new(),
+        max_redirects: 3,
+        danger_accept_invalid_certs: true,
+    });
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
     let mut tasks = Vec::new();
 
     for clean_path in sanitized_paths {
         let sem = semaphore.clone();
-        let client_clone = client.clone();
+        let client_clone = base_client.clone();
+        let config_clone = request_config.clone();
         let target_probe_url = build_probe_url(&base_url, &clean_path);
+
+        let mut probe_target = base_target.clone();
+        probe_target.url = target_probe_url;
 
         tasks.push(tokio::spawn(async move {
             let _permit = sem.acquire().await.ok();
             let start = std::time::Instant::now();
-            let res = client_clone.get(target_probe_url).send().await;
+            let res = crate::ssrf::send_get_with_prevalidated_initial(
+                probe_target,
+                &client_clone,
+                &config_clone,
+            )
+            .await;
             let elapsed = start.elapsed().as_millis() as u64;
 
             match res {
-                Ok(mut resp) => {
+                Ok(validated) => {
+                    let mut resp = validated.response;
                     let status = resp.status().as_u16();
                     let content_type = resp
                         .headers()
@@ -155,7 +182,7 @@ async fn fetch_path_body(
     path: String,
     timeout_seconds: Option<u64>,
 ) -> Result<Option<String>, String> {
-    let client = build_probe_client(timeout_seconds)?;
+    let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
     let base_url = normalize_and_sanitize_target_url(&target_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&[path])?;
     let clean_path = sanitized_paths
@@ -164,11 +191,17 @@ async fn fetch_path_body(
         .ok_or_else(|| "Invalid path.".to_string())?;
 
     let target_probe_url = build_probe_url(&base_url, &clean_path);
-    let mut resp = client
-        .get(target_probe_url)
-        .send()
+    let request_config = crate::ssrf::SafeRequestConfig {
+        timeout,
+        user_agent: None,
+        custom_headers: reqwest::header::HeaderMap::new(),
+        max_redirects: 3,
+        danger_accept_invalid_certs: true,
+    };
+    let validated = crate::ssrf::send_get_with_redirects(&target_probe_url, &request_config)
         .await
         .map_err(|e| e.to_string())?;
+    let mut resp = validated.response;
 
     let mut body_bytes = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
@@ -201,7 +234,13 @@ async fn scan_target(
         .or(url)
         .ok_or_else(|| "Target URL cannot be empty.".to_string())?;
     let report = scanner::run_scan(&effective_url, options).await?;
-    let _ = state.db.save_scan(&report);
+    let db = Arc::clone(&state.db);
+    let report = tokio::task::spawn_blocking(move || {
+        let _ = db.save_scan(&report);
+        report
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(report)
 }
 
@@ -259,7 +298,25 @@ where
 
             let item = match scan_result {
                 Ok(report) => {
-                    let _ = db_clone.save_scan(&report);
+                    let report = match tokio::task::spawn_blocking(move || {
+                        let _ = db_clone.save_scan(&report);
+                        report
+                    })
+                    .await
+                    {
+                        Ok(report) => report,
+                        Err(e) => {
+                            return (
+                                idx,
+                                BatchScanItem {
+                                    url,
+                                    status: "failed".to_string(),
+                                    report: None,
+                                    error: Some(e.to_string()),
+                                },
+                            );
+                        }
+                    };
                     BatchScanItem {
                         url,
                         status: "completed".to_string(),
@@ -327,25 +384,31 @@ async fn run_watchdog_cycle<F, Fut, E>(
 
             match scan_result {
                 Ok(report) => {
-                    let _ = db_clone.save_scan(&report);
-                    let completed_at = Utc::now();
-                    let next_scan =
-                        completed_at + ChronoDuration::hours(target.interval_hours as i64);
-                    let _ = db_clone.update_monitor_scan(
-                        &target.id,
-                        &completed_at.to_rfc3339(),
-                        &next_scan.to_rfc3339(),
-                        report.security_score,
-                    );
+                    let security_score = report.security_score;
+                    let critical_count = report.critical_count;
+                    let target_id = target.id.clone();
+                    let interval_hours = target.interval_hours;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = db_clone.save_scan(&report);
+                        let completed_at = Utc::now();
+                        let next_scan = completed_at + ChronoDuration::hours(interval_hours as i64);
+                        let _ = db_clone.update_monitor_scan(
+                            &target_id,
+                            &completed_at.to_rfc3339(),
+                            &next_scan.to_rfc3339(),
+                            security_score,
+                        );
+                    })
+                    .await;
 
                     // If previous score was known and score decreased or critical issues found, emit alert
-                    let previous_score = target.last_score.unwrap_or(report.security_score);
-                    if report.security_score < previous_score || report.critical_count > 0 {
+                    let previous_score = target.last_score.unwrap_or(security_score);
+                    if security_score < previous_score || critical_count > 0 {
                         let alert_payload = serde_json::json!({
                             "target_url": target.target_url,
-                            "new_score": report.security_score,
+                            "new_score": security_score,
                             "previous_score": previous_score,
-                            "critical_count": report.critical_count,
+                            "critical_count": critical_count,
                         });
                         emit_alert_clone("monitor_alert", &alert_payload);
                         emit_alert_clone("watchdog_alert", &alert_payload);
@@ -353,15 +416,20 @@ async fn run_watchdog_cycle<F, Fut, E>(
                     }
                 }
                 Err(_) => {
-                    let completed_at = Utc::now();
-                    let next_scan =
-                        completed_at + ChronoDuration::hours(target.interval_hours as i64);
-                    let _ = db_clone.update_monitor_scan(
-                        &target.id,
-                        &completed_at.to_rfc3339(),
-                        &next_scan.to_rfc3339(),
-                        target.last_score.unwrap_or(0),
-                    );
+                    let target_id = target.id.clone();
+                    let interval_hours = target.interval_hours;
+                    let last_score = target.last_score.unwrap_or(0);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let completed_at = Utc::now();
+                        let next_scan = completed_at + ChronoDuration::hours(interval_hours as i64);
+                        let _ = db_clone.update_monitor_scan(
+                            &target_id,
+                            &completed_at.to_rfc3339(),
+                            &next_scan.to_rfc3339(),
+                            last_score,
+                        );
+                    })
+                    .await;
                 }
             }
         });
@@ -387,50 +455,62 @@ async fn scan_batch(
 }
 
 #[tauri::command]
-fn get_history(state: State<'_, AppState>) -> Result<Vec<ScanSummary>, String> {
-    state.db.get_history().map_err(|e| e.to_string())
+async fn get_history(state: State<'_, AppState>) -> Result<Vec<ScanSummary>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.get_history().map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
-fn get_scan_report(state: State<'_, AppState>, id: String) -> Result<Option<ScanReport>, String> {
-    state.db.get_scan_report(&id).map_err(|e| e.to_string())
+async fn get_scan_report(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<ScanReport>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.get_scan_report(&id).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
-fn delete_scan(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.db.delete_scan(&id).map_err(|e| e.to_string())
+async fn delete_scan(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.delete_scan(&id).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
-fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
-    state.db.clear_all().map_err(|e| e.to_string())
+async fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.clear_all().map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
-fn get_monitors(state: State<'_, AppState>) -> Result<Vec<MonitorTarget>, String> {
-    state.db.get_monitors().map_err(|e| e.to_string())
+async fn get_monitors(state: State<'_, AppState>) -> Result<Vec<MonitorTarget>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.get_monitors().map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
-fn add_monitor(
+async fn add_monitor(
     state: State<'_, AppState>,
     url: String,
     interval_hours: u32,
 ) -> Result<MonitorTarget, String> {
-    state
-        .db
-        .add_monitor(&url, interval_hours)
-        .map_err(|e| e.to_string())
+    let db = Arc::clone(&state.db);
+    run_blocking(move || {
+        db.add_monitor(&url, interval_hours)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_monitor(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.db.delete_monitor(&id).map_err(|e| e.to_string())
+async fn delete_monitor(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.delete_monitor(&id).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
-fn toggle_monitor(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    state.db.toggle_monitor(&id).map_err(|e| e.to_string())
+async fn toggle_monitor(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.toggle_monitor(&id).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -489,63 +569,76 @@ async fn query_dns(domain: String) -> Result<models::DnsSecurityReport, String> 
 }
 
 #[tauri::command]
-fn get_wordlists(state: State<'_, AppState>) -> Result<Vec<WordlistRecord>, String> {
-    state.db.get_wordlists().map_err(|e| e.to_string())
+async fn get_wordlists(state: State<'_, AppState>) -> Result<Vec<WordlistRecord>, String> {
+    let db = Arc::clone(&state.db);
+    run_blocking(move || db.get_wordlists().map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
-fn save_wordlist(
+async fn save_wordlist(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     mut item: WordlistRecord,
 ) -> Result<WordlistRecord, String> {
-    let now = Utc::now().to_rfc3339();
-    if item.created_at.is_empty() {
-        item.created_at = now.clone();
-    }
-    item.updated_at = now;
+    let db = Arc::clone(&state.db);
+    let app_data_dir = app.path().app_data_dir().ok();
 
-    // Sanitize & normalize paths
-    let mut unique_paths = std::collections::BTreeSet::new();
-    for p in item.paths {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() && !trimmed.starts_with('#') {
-            let norm = format!("/{}", trimmed.trim_start_matches('/'));
-            unique_paths.insert(norm);
+    run_blocking(move || {
+        let now = Utc::now().to_rfc3339();
+        if item.created_at.is_empty() {
+            item.created_at = now.clone();
         }
-    }
-    item.paths = unique_paths.into_iter().collect();
-    item.item_count = item.paths.len();
+        item.updated_at = now;
 
-    // 1. Store in SQLite Database
-    state.db.save_wordlist(&item).map_err(|e| e.to_string())?;
-
-    // 2. Store on File System (.txt)
-    if let Ok(app_data_dir) = app.path().app_data_dir() {
-        if let Ok(wl_dir) = wordlists::ensure_wordlist_dir(&app_data_dir) {
-            let _ = wordlists::save_to_filesystem(&wl_dir, &item.id, &item.paths);
+        // Sanitize & normalize paths
+        let mut unique_paths = std::collections::BTreeSet::new();
+        for p in item.paths {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                let norm = format!("/{}", trimmed.trim_start_matches('/'));
+                unique_paths.insert(norm);
+            }
         }
-    }
+        item.paths = unique_paths.into_iter().collect();
+        item.item_count = item.paths.len();
 
-    Ok(item)
+        // 1. Store in SQLite Database
+        db.save_wordlist(&item).map_err(|e| e.to_string())?;
+
+        // 2. Store on File System (.txt)
+        if let Some(app_data_dir) = app_data_dir {
+            if let Ok(wl_dir) = wordlists::ensure_wordlist_dir(&app_data_dir) {
+                let _ = wordlists::save_to_filesystem(&wl_dir, &item.id, &item.paths);
+            }
+        }
+
+        Ok(item)
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_wordlist(
+async fn delete_wordlist(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    // 1. Delete from SQLite Database
-    state.db.delete_wordlist(&id).map_err(|e| e.to_string())?;
+    let db = Arc::clone(&state.db);
+    let app_data_dir = app.path().app_data_dir().ok();
 
-    // 2. Delete from File System
-    if let Ok(app_data_dir) = app.path().app_data_dir() {
-        let wl_dir = app_data_dir.join("wordlists");
-        let _ = wordlists::delete_from_filesystem(&wl_dir, &id);
-    }
+    run_blocking(move || {
+        // 1. Delete from SQLite Database
+        db.delete_wordlist(&id).map_err(|e| e.to_string())?;
 
-    Ok(())
+        // 2. Delete from File System
+        if let Some(app_data_dir) = app_data_dir {
+            let wl_dir = app_data_dir.join("wordlists");
+            let _ = wordlists::delete_from_filesystem(&wl_dir, &id);
+        }
+
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -554,36 +647,40 @@ fn generate_dynamic_wordlist(params: DynamicWordlistParams) -> Result<Vec<String
 }
 
 #[tauri::command]
-fn export_wordlist_file(
+async fn export_wordlist_file(
     app: tauri::AppHandle,
     filename: String,
     paths: Vec<String>,
 ) -> Result<String, String> {
     let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let wl_dir = wordlists::ensure_wordlist_dir(&app_data_dir).map_err(|e| e.to_string())?;
 
-    // Extract filename component only, preventing any path traversal outside wl_dir
-    let base_name = std::path::Path::new(&filename)
-        .file_name()
-        .and_then(|f| f.to_str())
-        .unwrap_or("wordlist.txt");
+    run_blocking(move || {
+        let wl_dir = wordlists::ensure_wordlist_dir(&app_data_dir).map_err(|e| e.to_string())?;
 
-    let clean_stem: String = base_name
-        .trim_end_matches(".txt")
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
-        .collect();
+        // Extract filename component only, preventing any path traversal outside wl_dir
+        let base_name = std::path::Path::new(&filename)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("wordlist.txt");
 
-    let safe_filename = if clean_stem.is_empty() {
-        "wordlist.txt".to_string()
-    } else {
-        format!("{}.txt", clean_stem)
-    };
+        let clean_stem: String = base_name
+            .trim_end_matches(".txt")
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
 
-    let file_path = wl_dir.join(&safe_filename);
-    let content = paths.join("\n");
-    std::fs::write(&file_path, content).map_err(|e| e.to_string())?;
-    Ok(file_path.to_string_lossy().to_string())
+        let safe_filename = if clean_stem.is_empty() {
+            "wordlist.txt".to_string()
+        } else {
+            format!("{}.txt", clean_stem)
+        };
+
+        let file_path = wl_dir.join(&safe_filename);
+        let content = paths.join("\n");
+        std::fs::write(&file_path, content).map_err(|e| e.to_string())?;
+        Ok(file_path.to_string_lossy().to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -750,6 +847,16 @@ fn export_report_markdown(report: ScanReport) -> String {
     md
 }
 
+#[tauri::command]
+fn export_report_sarif(report: ScanReport) -> Result<String, String> {
+    sarif::export_report_sarif(&report)
+}
+
+#[tauri::command]
+fn export_fleet_sarif(reports: Vec<ScanReport>) -> Result<String, String> {
+    sarif::export_fleet_sarif(&reports)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -783,7 +890,14 @@ pub fn run() {
                     let now = Utc::now();
                     let now_iso = now.to_rfc3339();
 
-                    if let Ok(due_targets) = bg_db.get_due_monitors(&now_iso) {
+                    let db_due = Arc::clone(&bg_db);
+                    let due_targets =
+                        tokio::task::spawn_blocking(move || db_due.get_due_monitors(&now_iso))
+                            .await
+                            .ok()
+                            .and_then(|res| res.ok());
+
+                    if let Some(due_targets) = due_targets {
                         let handle = app_handle.clone();
                         run_watchdog_cycle(
                             bg_db.clone(),
@@ -883,6 +997,8 @@ pub fn run() {
             delete_monitor,
             toggle_monitor,
             export_report_markdown,
+            export_report_sarif,
+            export_fleet_sarif,
             get_wordlists,
             save_wordlist,
             delete_wordlist,
@@ -1013,6 +1129,78 @@ mod tests {
             !serialized.contains("\"body\""),
             "None body should be omitted from IPC JSON payload"
         );
+    }
+
+    #[tokio::test]
+    async fn test_analyze_paths_blocks_redirect_to_imds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+
+                if first_line.starts_with("GET /imds-redirect ") {
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data\r\nContent-Length: 0\r\n\r\n";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else if first_line.starts_with("GET /ok ") {
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else {
+                    let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let base_url = format!("http://127.0.0.1:{}", port);
+        let results = analyze_paths(
+            base_url.clone(),
+            vec!["/imds-redirect".to_string(), "/ok".to_string()],
+            Some(3),
+            Some(4),
+        )
+        .await
+        .expect("analyze_paths should succeed for explicit loopback target");
+
+        assert!(
+            !results.iter().any(|r| r.path == "/imds-redirect"),
+            "Blocked redirect to IMDS must not produce a fetched result"
+        );
+        let ok_res = results
+            .iter()
+            .find(|r| r.path == "/ok")
+            .expect("Legitimate loopback path should still succeed");
+        assert_eq!(ok_res.status, 200);
+        assert!(ok_res.has_content);
+        assert_eq!(ok_res.content_length, 5);
+        assert!(ok_res.body.is_none());
+
+        let fetched_ok = fetch_path_body(base_url.clone(), "/ok".to_string(), Some(3))
+            .await
+            .expect("fetch_path_body should succeed for legitimate loopback path");
+        assert_eq!(fetched_ok.as_deref(), Some("hello"));
+
+        let fetched_imds = fetch_path_body(base_url, "/imds-redirect".to_string(), Some(3)).await;
+        assert!(
+            fetched_imds.is_err(),
+            "fetch_path_body must block redirect to IMDS"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_analyze_paths_rejects_imds_target_directly() {
+        let res = analyze_paths(
+            "http://[::ffff:169.254.169.254]/".to_string(),
+            vec!["/latest/meta-data".to_string()],
+            Some(2),
+            Some(2),
+        )
+        .await;
+        assert!(res.is_err());
     }
 
     struct TempDb {
