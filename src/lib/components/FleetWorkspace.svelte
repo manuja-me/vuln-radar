@@ -257,7 +257,7 @@
           bind:value={rawUrls}
           disabled={isRunning}
           placeholder="https://example.com&#10;https://api.example.com&#10;https://staging.internal.net"
-          class="w-full p-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none leading-relaxed resize-y min-h-[110px]"
+          class="w-full p-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline leading-relaxed resize-y min-h-[110px]"
         ></textarea>
       </div>
 

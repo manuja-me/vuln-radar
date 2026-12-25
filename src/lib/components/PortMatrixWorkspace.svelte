@@ -180,7 +180,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <!-- Target Host Input -->
       <div
-        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[200px]"
+        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[200px] focus-ring-within"
       >
         <input
           type="text"
@@ -189,7 +189,7 @@
           onkeydown={(e) => {
             if (e.key === "Enter") runPortScan();
           }}
-          class="bg-transparent font-mono text-xs text-on-surface outline-none w-full"
+          class="bg-transparent font-mono text-xs text-on-surface w-full"
         />
       </div>
 
@@ -224,14 +224,14 @@
 
       <!-- Timeout Selector -->
       <div
-        class="h-9 flex items-center gap-1.5 px-2.5 bg-surface-container-lowest rounded border border-surface-container-high font-mono text-xs text-on-surface-variant"
+        class="h-9 flex items-center gap-1.5 px-2.5 bg-surface-container-lowest rounded border border-surface-container-high font-mono text-xs text-on-surface-variant focus-ring-within"
       >
         <span class="text-outline">Timeout:</span>
         <select
           bind:value={timeoutMs}
           onchange={() =>
             notifyOptionsChange(selectedProfile, customPortSpec, Number(timeoutMs) || 600)}
-          class="bg-transparent font-mono text-xs text-on-surface outline-none cursor-pointer"
+          class="bg-transparent font-mono text-xs text-on-surface cursor-pointer"
         >
           <option value={300}>300ms</option>
           <option value={600}>600ms</option>
@@ -260,13 +260,13 @@
     <!-- Custom Port Spec Field (Only shown when custom profile is active) -->
     {#if selectedProfile === "custom"}
       <div
-        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high"
+        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high focus-ring-within"
       >
         <span class="font-mono text-xs text-outline uppercase font-semibold whitespace-nowrap">
           Ports:
         </span>
         <input
-          class="bg-transparent font-mono text-xs text-on-surface w-full focus:outline-none"
+          class="bg-transparent font-mono text-xs text-on-surface w-full"
           type="text"
           placeholder="e.g. 80, 443, 8080-8090, 3000, 5432"
           bind:value={customPortSpec}

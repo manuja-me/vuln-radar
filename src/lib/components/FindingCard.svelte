@@ -82,7 +82,7 @@
   <!-- Card Header Row -->
   <button
     type="button"
-    class="w-full text-left px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none focus:outline-none hover:bg-surface-container/60 transition-colors"
+    class="w-full text-left px-4 py-3 flex items-center justify-between gap-3 cursor-pointer select-none focus-ring-inset hover:bg-surface-container/60 transition-colors"
     onclick={toggle}
   >
     <div class="flex items-center gap-2.5 min-w-0 flex-1">
@@ -103,10 +103,14 @@
       <span class="font-bold text-primary text-xs">
         {cvssScores[finding.severity] || "CVSS 5.0"}
       </span>
-      <span class="text-[10px] text-on-surface-variant font-semibold hidden md:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
+      <span
+        class="text-[10px] text-on-surface-variant font-semibold hidden md:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider"
+      >
         {CATEGORY_LABELS[finding.category]}
       </span>
-      <span class="text-[10px] text-outline font-semibold hidden sm:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
+      <span
+        class="text-[10px] text-outline font-semibold hidden sm:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider"
+      >
         {finding.owasp_category}
       </span>
       <div class="text-outline p-0.5 hover:text-on-surface transition-colors">
