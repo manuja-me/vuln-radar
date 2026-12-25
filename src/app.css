@@ -14,13 +14,14 @@
   --color-on-surface-variant: var(--color-text-body);
   --color-outline: var(--color-text-muted);
   --color-outline-variant: var(--color-hairline);
+  --color-control-border: var(--color-control-border);
   --color-primary: var(--color-signal-red);
-  --color-primary-container: #ff5451;
+  --color-primary-container: #ae1818;
   --color-on-primary: #ffffff;
   --color-secondary: var(--color-signal-blue);
-  --color-secondary-container: #03b5d3;
+  --color-secondary-container: #0369a1;
   --color-tertiary: var(--color-signal-green);
-  --color-tertiary-container: #00a572;
+  --color-tertiary-container: #047857;
   --color-error: var(--color-signal-red);
   --color-error-container: #93000a;
   --spacing-space-xs: 0.125rem;
@@ -45,7 +46,7 @@
       sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    /* Swiss Dark (Workstation Mode) */
+    /* Swiss Dark (Workstation Mode — WCAG 2.2 AA calibrated) */
     color-scheme: dark;
     --color-canvas: #09090b;
     --color-surface-lowest: #0e0e10;
@@ -58,12 +59,15 @@
     --color-surface-bright: #39393b;
     --color-hairline: #27272a;
     --color-hairline-strong: #3f3f46;
+    --color-control-border: #82828c;
     --color-text-headline: #ffffff;
     --color-text-body: #e4e4e7;
-    --color-text-muted: #71717a;
+    --color-text-muted: #a1a1aa;
 
     /* Swiss Signal Accents */
-    --color-signal-red: #ef4444;
+    --color-signal-red: #dc2626;
+    --color-signal-red-text: #f87171;
+    --color-primary-container-text: #ff8a80;
     --color-signal-orange: #f97316;
     --color-signal-amber: #f59e0b;
     --color-signal-blue: #06b6d4;
@@ -71,7 +75,7 @@
     --color-signal-emerald: #10b981;
     --color-signal-zinc: #a1a1aa;
 
-    --selection-bg: rgba(239, 68, 68, 0.25);
+    --selection-bg: rgba(220, 38, 38, 0.25);
     --selection-text: #ffffff;
 
     /* High-contrast WCAG 2.2 C40/C45 two-color focus indicator tokens */
@@ -85,7 +89,7 @@
       sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    /* Swiss Light (Refined Modern Workstation Mode) */
+    /* Swiss Light (Refined Modern Workstation Mode — WCAG 2.2 AA calibrated) */
     color-scheme: light;
     --color-canvas: #f8fafc;
     --color-surface-lowest: #f1f5f9;
@@ -98,20 +102,23 @@
     --color-surface-bright: #e2e8f0;
     --color-hairline: #e2e8f0;
     --color-hairline-strong: #cbd5e1;
+    --color-control-border: #64748b;
     --color-text-headline: #0f172a;
     --color-text-body: #334155;
-    --color-text-muted: #64748b;
+    --color-text-muted: #475569;
 
-    /* Swiss Signal Accents (Calibrated for crisp readability and soft contrast) */
-    --color-signal-red: #e11d48;
-    --color-signal-orange: #ea580c;
-    --color-signal-amber: #d97706;
-    --color-signal-blue: #0284c7;
-    --color-signal-green: #16a34a;
-    --color-signal-emerald: #16a34a;
-    --color-signal-zinc: #64748b;
+    /* Swiss Signal Accents (Calibrated for WCAG 2.2 AA readability across all light surfaces) */
+    --color-signal-red: #b01237;
+    --color-signal-red-text: #b01237;
+    --color-primary-container-text: #ae1818;
+    --color-signal-orange: #9a3412;
+    --color-signal-amber: #92400e;
+    --color-signal-blue: #075985;
+    --color-signal-green: #14532d;
+    --color-signal-emerald: #14532d;
+    --color-signal-zinc: #475569;
 
-    --selection-bg: rgba(225, 29, 72, 0.15);
+    --selection-bg: rgba(176, 18, 55, 0.15);
     --selection-text: #0f172a;
 
     /* High-contrast WCAG 2.2 C40/C45 two-color focus indicator tokens */
@@ -152,8 +159,8 @@
     appearance: none !important;
     background-color: var(--color-surface) !important;
     color: var(--color-text-headline) !important;
-    border: 1px solid var(--color-hairline) !important;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+    border: 1px solid var(--color-control-border) !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b4b4bc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
     background-repeat: no-repeat !important;
     background-position: right 0.6rem center !important;
     background-size: 10px !important;
@@ -161,7 +168,7 @@
   }
 
   [data-theme="swiss-light"] select {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
   }
 
   select option,
@@ -208,10 +215,63 @@
     color-scheme: dark;
   }
 
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+      .border-0
+    ),
+  textarea:not(.border-0) {
+    border-color: var(--color-control-border);
+  }
+
   [data-theme="swiss-light"] input,
   [data-theme="swiss-light"] textarea {
     color-scheme: light;
   }
+}
+
+/* Interactive control border & focus calibration (WCAG 2.2 SC 1.4.11 >= 3:1).
+   Decorative panel dividers remain on --color-hairline / border-surface-container-high,
+   while interactive controls inherit --color-control-border and --color-focus-ring. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+    .border-0
+  ):is(.border-surface-container-high, [class*="border-[var(--color-hairline)]"]),
+textarea:not(.border-0):is(
+    .border-surface-container-high,
+    [class*="border-[var(--color-hairline)]"]
+  ),
+button:not(.border-primary):not(.border-secondary):not(.border-tertiary):not(.border-error):not(
+    .border-primary-container
+  ):is(.border-surface-container-high, [class*="border-[var(--color-hairline)]"]),
+.border-surface-container-high:has(
+  > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])
+),
+[class*="border-[var(--color-hairline)]"]:has(
+  > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])
+) {
+  border-color: var(--color-control-border);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+    .border-0
+  ):focus,
+textarea:not(.border-0):focus {
+  border-color: var(--color-focus-ring);
+}
+
+.border-surface-container-high:has(
+  > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus
+) {
+  border-color: var(--color-focus-ring);
+}
+
+/* Dark-theme foreground calibration: keep bg-primary/bg-error >= 4.5:1 with white text
+   while ensuring text-primary/text-error/text-primary-container reach >= 4.5:1 on dark surfaces. */
+[data-theme="swiss-dark"] .text-primary,
+[data-theme="swiss-dark"] .text-error {
+  color: var(--color-signal-red-text);
+}
+
+[data-theme="swiss-dark"] .text-primary-container {
+  color: var(--color-primary-container-text);
 }
 
 /* Swiss Style Geometry & Layout Utilities */
@@ -221,6 +281,10 @@
 
 .swiss-hairline-strong {
   border-color: var(--color-hairline-strong);
+}
+
+.swiss-control-border {
+  border-color: var(--color-control-border);
 }
 
 .swiss-surface {
@@ -373,4 +437,71 @@ input[type="range"]::-moz-range-progress {
   height: 4px;
   background-color: var(--color-secondary, #00e5ff);
   border-radius: 2px;
+}
+
+/* Native HTML <dialog> Modal Wrapper */
+dialog.modal-dialog {
+  margin: 0;
+  padding: 1rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  overflow-y: auto;
+  outline: none;
+}
+
+dialog.modal-dialog[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+dialog.modal-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.75);
+}
+
+dialog.modal-dialog.modal-dialog-blur::backdrop {
+  background-color: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+@media print {
+  html:has(dialog[data-printable="true"][open]),
+  body:has(dialog[data-printable="true"][open]) {
+    height: auto !important;
+    overflow: visible !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body:has(dialog[data-printable="true"][open]) .app-shell-print-hide {
+    display: none !important;
+  }
+
+  dialog.modal-dialog[data-printable="true"][open] {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  dialog.modal-dialog[data-printable="true"]::backdrop {
+    display: none !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }

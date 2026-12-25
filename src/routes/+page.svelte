@@ -52,6 +52,7 @@
   let updateVersion = $state("");
   let updateModalRef: any = $state(null);
   let exportMarkdown = $state("");
+  let exportSarif = $state("");
   const currentAppVersion = "1.5.2";
 
   function handleCheckUpdates() {
@@ -109,9 +110,9 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
-      isExportOpen = false;
-      isExecutiveReportOpen = false;
-      isShortcutsOpen = false;
+      if (document.querySelector("dialog[open]")) {
+        return;
+      }
       scanError = null;
       if (currentWorkspace === "settings" || currentWorkspace === "batch") {
         currentWorkspace = "audit";
@@ -344,13 +345,13 @@
       return;
     }
 
-    try {
-      exportMarkdown = await invokeTauri<string>("export_report_markdown", {
-        report,
-      });
-    } catch {
-      exportMarkdown = "";
-    }
+    const [mdResult, sarifResult] = await Promise.allSettled([
+      invokeTauri<string>("export_report_markdown", { report }),
+      invokeTauri<string>("export_report_sarif", { report }),
+    ]);
+
+    exportMarkdown = mdResult.status === "fulfilled" ? mdResult.value : "";
+    exportSarif = sarifResult.status === "fulfilled" ? sarifResult.value : "";
     isExportOpen = true;
   }
 </script>
@@ -361,7 +362,7 @@
 
 <!-- Application Window Frame Container -->
 <div
-  class="h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
+  class="app-shell-print-hide h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
 >
   <AppHeader {currentWorkspace} currentVersion={currentAppVersion} />
 
@@ -498,6 +499,7 @@
             scanError = null;
             currentWorkspace = "audit";
           }}
+          onNotify={showToast}
           onClose={() => (currentWorkspace = "audit")}
         />
 
@@ -602,6 +604,7 @@
   isOpen={isExportOpen}
   {report}
   markdownContent={exportMarkdown}
+  sarifContent={exportSarif}
   onOpenExecutiveReport={() => {
     isExportOpen = false;
     isExecutiveReportOpen = true;

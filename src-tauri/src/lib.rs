@@ -2,8 +2,10 @@
 
 pub mod db;
 pub mod models;
+pub mod sarif;
 pub mod scanner;
 pub mod server;
+pub mod ssrf;
 pub mod wordlists;
 
 use chrono::{Duration as ChronoDuration, Utc};
@@ -53,26 +55,17 @@ async fn analyze_paths(
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
     let insecure_tls = allow_insecure_tls.unwrap_or(false);
 
-    let mut client_builder = reqwest::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::limited(3));
-
-    if insecure_tls {
-        client_builder = client_builder.danger_accept_invalid_certs(true);
-    }
-
-    let client = client_builder.build().map_err(|e| e.to_string())?;
-
     let trimmed = target_url.trim();
     if trimmed.is_empty() {
         return Err("Target URL cannot be empty.".to_string());
     }
-    let had_explicit_scheme = trimmed.starts_with("http://") || trimmed.starts_with("https://");
+    let lower_trimmed = trimmed.to_ascii_lowercase();
+    let had_explicit_scheme =
+        lower_trimmed.starts_with("http://") || lower_trimmed.starts_with("https://");
     let candidate_url = if !had_explicit_scheme {
-        let lower = trimmed.to_lowercase();
-        let scheme = match lower.starts_with("localhost")
-            || lower.starts_with("127.0.0.1")
-            || lower.contains(':')
+        let scheme = match lower_trimmed.starts_with("localhost")
+            || lower_trimmed.starts_with("127.0.0.1")
+            || lower_trimmed.contains(':')
         {
             true => "http",
             false => "https",
@@ -85,26 +78,50 @@ async fn analyze_paths(
     let base_url = crate::server::sanitize_url(&candidate_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
 
+    let base_target = crate::ssrf::resolve_and_validate_target(&base_url, false)
+        .await
+        .map_err(|e| e.to_string())?;
+    let base_client =
+        crate::ssrf::build_pinned_client(&base_target, timeout, None, None, insecure_tls)
+            .map_err(|e| e.to_string())?;
+
+    let request_config = Arc::new(crate::ssrf::SafeRequestConfig {
+        timeout,
+        user_agent: None,
+        custom_headers: reqwest::header::HeaderMap::new(),
+        max_redirects: 3,
+        danger_accept_invalid_certs: insecure_tls,
+    });
+
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
     let mut tasks = Vec::new();
 
     for clean_path in sanitized_paths {
         let sem = semaphore.clone();
-        let client_clone = client.clone();
+        let client_clone = base_client.clone();
+        let config_clone = request_config.clone();
         let mut target_probe_url = base_url.clone();
         let base_prefix = target_probe_url.path().trim_end_matches('/');
         let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
         target_probe_url.set_path(&combined_path);
 
         let base_url_str = base_url.to_string();
+        let mut probe_target = base_target.clone();
+        probe_target.url = target_probe_url;
         tasks.push(tokio::spawn(async move {
             let _permit = sem.acquire().await.ok();
             let start = std::time::Instant::now();
-            let res = client_clone.get(target_probe_url).send().await;
+            let res = crate::ssrf::send_get_with_prevalidated_initial(
+                probe_target,
+                &client_clone,
+                &config_clone,
+            )
+            .await;
             let elapsed = start.elapsed().as_millis() as u64;
 
             match res {
-                Ok(resp) => {
+                Ok(validated) => {
+                    let resp = validated.response;
                     let status = resp.status().as_u16();
                     let content_type = resp
                         .headers()
@@ -134,8 +151,8 @@ async fn analyze_paths(
                         body,
                     })
                 }
-                Err(err) => {
-                    if scanner::is_tls_certificate_error(&err) {
+                Err(crate::ssrf::SsrfFetchError::Transport(err)) => {
+                    if scanner::is_tls_error_message(&err) {
                         ProbeOutcome::TlsError(scanner::format_tls_error_guidance(
                             &base_url_str,
                             &err,
@@ -144,6 +161,7 @@ async fn analyze_paths(
                         ProbeOutcome::OtherError
                     }
                 }
+                Err(crate::ssrf::SsrfFetchError::Policy(_)) => ProbeOutcome::OtherError,
             }
         }));
     }
@@ -794,6 +812,16 @@ fn export_report_markdown(report: ScanReport) -> String {
     md
 }
 
+#[tauri::command]
+fn export_report_sarif(report: ScanReport) -> Result<String, String> {
+    sarif::export_report_sarif(&report)
+}
+
+#[tauri::command]
+fn export_fleet_sarif(reports: Vec<ScanReport>) -> Result<String, String> {
+    sarif::export_fleet_sarif(&reports)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -939,6 +967,8 @@ pub fn run() {
             delete_monitor,
             toggle_monitor,
             export_report_markdown,
+            export_report_sarif,
+            export_fleet_sarif,
             get_wordlists,
             save_wordlist,
             delete_wordlist,
@@ -958,6 +988,66 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
     use std::time::Instant;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn test_analyze_paths_blocks_redirect_to_imds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+
+                if first_line.starts_with("GET /imds-redirect ") {
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data\r\nContent-Length: 0\r\n\r\n";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else if first_line.starts_with("GET /ok ") {
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else {
+                    let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let results = analyze_paths(
+            format!("http://127.0.0.1:{}", port),
+            vec!["/imds-redirect".to_string(), "/ok".to_string()],
+            Some(3),
+            Some(4),
+        )
+        .await
+        .expect("analyze_paths should succeed for explicit loopback target");
+
+        assert!(
+            !results.iter().any(|r| r.path == "/imds-redirect"),
+            "Blocked redirect to IMDS must not produce a fetched result"
+        );
+        let ok_res = results
+            .iter()
+            .find(|r| r.path == "/ok")
+            .expect("Legitimate loopback path should still succeed");
+        assert_eq!(ok_res.status, 200);
+        assert_eq!(ok_res.body.as_deref(), Some("hello"));
+    }
+
+    #[tokio::test]
+    async fn test_analyze_paths_rejects_imds_target_directly() {
+        let res = analyze_paths(
+            "http://[::ffff:169.254.169.254]/".to_string(),
+            vec!["/latest/meta-data".to_string()],
+            Some(2),
+            Some(2),
+        )
+        .await;
+        assert!(res.is_err());
+    }
 
     struct TempDb {
         path: PathBuf,

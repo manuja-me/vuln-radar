@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import AccessibleCheckbox from "./AccessibleCheckbox.svelte";
   import type { PathProbeResult, WordlistRecord, DynamicWordlistParams } from "$lib/types";
+  import ModalDialog from "./ModalDialog.svelte";
   import FormField from "./ui/FormField.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import {
@@ -1149,182 +1150,192 @@
 </div>
 
 <!-- Save Custom Wordlist Modal -->
-{#if showSaveModal}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-fade-in">
-    <div
-      class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-md w-full space-y-4 shadow-xl text-on-surface"
-    >
-      <div class="flex items-center justify-between pb-2 border-b border-surface-container-high">
-        <h3 class="font-bold text-sm uppercase font-mono">Save Custom Wordlist</h3>
-        <IconButton
-          label="Close save custom wordlist dialog"
-          onclick={() => (showSaveModal = false)}
-          class="text-outline hover:text-on-surface cursor-pointer"
-        >
-          <X class="w-4 h-4" />
-        </IconButton>
+<ModalDialog
+  open={showSaveModal}
+  onClose={() => (showSaveModal = false)}
+  labelledBy="save-wordlist-modal-title"
+  dialogClass="animate-fade-in"
+>
+  <div
+    class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-md w-full space-y-4 shadow-xl text-on-surface"
+  >
+    <div class="flex items-center justify-between pb-2 border-b border-surface-container-high">
+      <h3 id="save-wordlist-modal-title" class="font-bold text-sm uppercase font-mono">
+        Save Custom Wordlist
+      </h3>
+      <IconButton
+        label="Close save custom wordlist dialog"
+        onclick={() => (showSaveModal = false)}
+        class="text-outline hover:text-on-surface cursor-pointer"
+      >
+        <X class="w-4 h-4" />
+      </IconButton>
+    </div>
+
+    <div class="space-y-3 font-mono text-xs">
+      <div>
+        <label for="save-wordlist-name" class="text-outline uppercase text-[11px] block mb-1">
+          Wordlist Name
+        </label>
+        <input
+          id="save-wordlist-name"
+          type="text"
+          bind:value={saveListName}
+          placeholder="e.g. My Target API Routes"
+          class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
+        />
       </div>
 
-      <div class="space-y-3 font-mono text-xs">
-        <div>
-          <label for="save-wordlist-name" class="text-outline uppercase text-[11px] block mb-1">
-            Wordlist Name
-          </label>
-          <input
-            id="save-wordlist-name"
-            type="text"
-            bind:value={saveListName}
-            placeholder="e.g. My Target API Routes"
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
-          />
-        </div>
-
-        <div>
-          <label for="save-wordlist-category" class="text-outline uppercase text-[11px] block mb-1">
-            Category
-          </label>
-          <select
-            id="save-wordlist-category"
-            bind:value={saveListCategory}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface cursor-pointer"
-          >
-            <option value="custom">Custom</option>
-            <option value="api">API Endpoints</option>
-            <option value="paths">General Paths</option>
-            <option value="backups">Backups</option>
-            <option value="files">Files & Secrets</option>
-          </select>
-        </div>
-
-        <div class="text-outline text-[11px]">
-          Saving {parsedPaths.length} paths to local SQLite database and filesystem storage.
-        </div>
+      <div>
+        <label for="save-wordlist-category" class="text-outline uppercase text-[11px] block mb-1">
+          Category
+        </label>
+        <select
+          id="save-wordlist-category"
+          bind:value={saveListCategory}
+          class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface cursor-pointer"
+        >
+          <option value="custom">Custom</option>
+          <option value="api">API Endpoints</option>
+          <option value="paths">General Paths</option>
+          <option value="backups">Backups</option>
+          <option value="files">Files & Secrets</option>
+        </select>
       </div>
 
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high">
-        <button
-          type="button"
-          onclick={() => (showSaveModal = false)}
-          class="px-3 py-1.5 text-xs text-outline hover:text-on-surface rounded cursor-pointer"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onclick={handleSaveWordlist}
-          disabled={!saveListName.trim() || isSavingList}
-          class="px-4 py-1.5 bg-primary text-on-primary font-bold text-xs rounded cursor-pointer disabled:opacity-50"
-        >
-          {isSavingList ? "Saving..." : "Save Wordlist"}
-        </button>
+      <div class="text-outline text-[11px]">
+        Saving {parsedPaths.length} paths to local SQLite database and filesystem storage.
       </div>
     </div>
+
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high">
+      <button
+        type="button"
+        onclick={() => (showSaveModal = false)}
+        class="px-3 py-1.5 text-xs text-outline hover:text-on-surface rounded cursor-pointer"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        onclick={handleSaveWordlist}
+        disabled={!saveListName.trim() || isSavingList}
+        class="px-4 py-1.5 bg-primary text-on-primary font-bold text-xs rounded cursor-pointer disabled:opacity-50"
+      >
+        {isSavingList ? "Saving..." : "Save Wordlist"}
+      </button>
+    </div>
   </div>
-{/if}
+</ModalDialog>
 
 <!-- Dynamic Permutation Generator Modal -->
-{#if showGenModal}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-fade-in">
-    <div
-      class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-lg w-full space-y-4 shadow-xl text-on-surface"
-    >
-      <div class="flex items-center justify-between pb-2 border-b border-surface-container-high">
-        <div class="flex items-center gap-2">
-          <Wand2 class="w-4 h-4 text-primary" />
-          <h3 class="font-bold text-sm uppercase font-mono">Dynamic Wordlist Generator</h3>
-        </div>
-        <IconButton
-          label="Close dynamic wordlist generator dialog"
-          onclick={() => (showGenModal = false)}
-          class="text-outline hover:text-on-surface cursor-pointer"
-        >
-          <X class="w-4 h-4" />
-        </IconButton>
+<ModalDialog
+  open={showGenModal}
+  onClose={() => (showGenModal = false)}
+  labelledBy="dynamic-wordlist-modal-title"
+  dialogClass="animate-fade-in"
+>
+  <div
+    class="bg-surface-container-low border border-surface-container-high rounded p-6 max-w-lg w-full space-y-4 shadow-xl text-on-surface"
+  >
+    <div class="flex items-center justify-between pb-2 border-b border-surface-container-high">
+      <div class="flex items-center gap-2">
+        <Wand2 class="w-4 h-4 text-primary" />
+        <h3 id="dynamic-wordlist-modal-title" class="font-bold text-sm uppercase font-mono">
+          Dynamic Wordlist Generator
+        </h3>
+      </div>
+      <IconButton
+        label="Close dynamic wordlist generator dialog"
+        onclick={() => (showGenModal = false)}
+        class="text-outline hover:text-on-surface cursor-pointer"
+      >
+        <X class="w-4 h-4" />
+      </IconButton>
+    </div>
+
+    <div class="space-y-3 font-mono text-xs">
+      <div>
+        <label for="gen-base-words" class="text-outline uppercase text-[11px] block mb-1">
+          Base Keywords (comma-separated)
+        </label>
+        <input
+          id="gen-base-words"
+          type="text"
+          bind:value={genBaseWords}
+          class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
+        />
       </div>
 
-      <div class="space-y-3 font-mono text-xs">
-        <div>
-          <label for="gen-base-words" class="text-outline uppercase text-[11px] block mb-1">
-            Base Keywords (comma-separated)
-          </label>
-          <input
-            id="gen-base-words"
-            type="text"
-            bind:value={genBaseWords}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
-          />
-        </div>
-
-        <div>
-          <label for="gen-directories" class="text-outline uppercase text-[11px] block mb-1">
-            Prefix Directories (comma-separated)
-          </label>
-          <input
-            id="gen-directories"
-            type="text"
-            bind:value={genDirs}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
-          />
-        </div>
-
-        <div>
-          <label for="gen-extensions" class="text-outline uppercase text-[11px] block mb-1">
-            Extensions (comma-separated)
-          </label>
-          <input
-            id="gen-extensions"
-            type="text"
-            bind:value={genExts}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
-          />
-        </div>
-
-        <div class="flex items-center gap-6 pt-1 text-xs font-mono">
-          <AccessibleCheckbox
-            bind:checked={genDotfiles}
-            size="sm"
-            label="Include Dotfiles (e.g. .env, .git)"
-          />
-          <AccessibleCheckbox
-            bind:checked={genBackups}
-            size="sm"
-            label="Include Backups (.bak, .old)"
-          />
-        </div>
+      <div>
+        <label for="gen-directories" class="text-outline uppercase text-[11px] block mb-1">
+          Prefix Directories (comma-separated)
+        </label>
+        <input
+          id="gen-directories"
+          type="text"
+          bind:value={genDirs}
+          class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
+        />
       </div>
 
-      {#if generatorError}
-        <div
-          class="p-2.5 bg-surface-container-lowest border border-amber-500/40 rounded flex items-center gap-2 text-xs text-amber-400 font-mono"
-        >
-          <AlertTriangle class="w-4 h-4 flex-shrink-0" />
-          <span>{generatorError}</span>
-        </div>
-      {/if}
+      <div>
+        <label for="gen-extensions" class="text-outline uppercase text-[11px] block mb-1">
+          Extensions (comma-separated)
+        </label>
+        <input
+          id="gen-extensions"
+          type="text"
+          bind:value={genExts}
+          class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
+        />
+      </div>
 
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high">
-        <button
-          type="button"
-          onclick={() => (showGenModal = false)}
-          class="px-3 py-1.5 text-xs text-outline hover:text-on-surface rounded cursor-pointer"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onclick={handleGenerateDynamic}
-          disabled={isGenerating}
-          class="px-4 py-1.5 bg-primary text-on-primary font-bold text-xs rounded cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
-        >
-          {#if isGenerating}
-            <Loader2 class="w-3.5 h-3.5 animate-spin" />
-            <span>Generating...</span>
-          {:else}
-            <Sparkles class="w-3.5 h-3.5" />
-            <span>Generate & Append</span>
-          {/if}
-        </button>
+      <div class="flex items-center gap-6 pt-1 text-xs font-mono">
+        <AccessibleCheckbox
+          bind:checked={genDotfiles}
+          size="sm"
+          label="Include Dotfiles (e.g. .env, .git)"
+        />
+        <AccessibleCheckbox
+          bind:checked={genBackups}
+          size="sm"
+          label="Include Backups (.bak, .old)"
+        />
       </div>
     </div>
+
+    {#if generatorError}
+      <div
+        class="p-2.5 bg-surface-container-lowest border border-amber-500/40 rounded flex items-center gap-2 text-xs text-amber-400 font-mono"
+      >
+        <AlertTriangle class="w-4 h-4 flex-shrink-0" />
+        <span>{generatorError}</span>
+      </div>
+    {/if}
+
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high">
+      <button
+        type="button"
+        onclick={() => (showGenModal = false)}
+        class="px-3 py-1.5 text-xs text-outline hover:text-on-surface rounded cursor-pointer"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        onclick={handleGenerateDynamic}
+        disabled={isGenerating}
+        class="px-4 py-1.5 bg-primary text-on-primary font-bold text-xs rounded cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+      >
+        {#if isGenerating}
+          <Loader2 class="w-3.5 h-3.5 animate-spin" />
+          <span>Generating...</span>
+        {:else}
+          <Sparkles class="w-3.5 h-3.5" />
+          <span>Generate & Append</span>
+        {/if}
+      </button>
+    </div>
   </div>
-{/if}
+</ModalDialog>

@@ -158,7 +158,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
       <!-- Target Input Group -->
       <div
-        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-surface-container-high focus-within:border-outline focus-ring-within transition-colors"
+        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-control-border focus-within:border-outline focus-ring-within transition-colors"
       >
         <span
           class="px-2 py-0.5 rounded font-mono text-[10px] bg-tertiary/10 text-tertiary tracking-wider font-bold mr-2.5"
@@ -278,10 +278,10 @@
       {#each [{ host: "example.com", url: "https://example.com" }, { host: "httpbin.org", url: "https://httpbin.org" }, { host: "testphp.vulnweb.com", url: "http://testphp.vulnweb.com" }, { host: "localhost:8000", url: "http://localhost:8000" }] as preset}
         <button
           type="button"
-          class="px-2.5 py-1 bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant rounded transition-colors text-[11px] font-mono border border-surface-container-high cursor-pointer {targetUrl ===
+          class="px-2.5 py-1 bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant rounded transition-colors text-[11px] font-mono border cursor-pointer {targetUrl ===
           preset.url
             ? 'border-primary text-primary font-medium'
-            : ''}"
+            : 'border-surface-container-high'}"
           onclick={() => {
             targetUrl = preset.url;
             onScan(preset.url);
