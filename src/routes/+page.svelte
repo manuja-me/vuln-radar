@@ -635,7 +635,9 @@
           onDeleteTriageRule={handleDeleteTriageRule}
           onDismissError={() => (scanError = null)}
           onRetryScan={() => handleScan()}
-          onOpenExecutiveReport={() => (isExecutiveReportOpen = true)}
+          onOpenExecutiveReport={() => {
+            if (report) isExecutiveReportOpen = true;
+          }}
           onOpenExport={openExportModal}
           onOpenSettings={() => {
             settingsTab = "params";

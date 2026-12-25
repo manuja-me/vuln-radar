@@ -206,3 +206,12 @@ pub fn analyze_leaks(document: &Html, html_content: &str, is_https: bool) -> Vec
 
     findings
 }
+
+pub fn attach_repro_commands(findings: &mut [Finding], target_url: &str) {
+    let cmd = format!("curl -s -k -L {}", crate::scanner::shell_quote(target_url));
+    for finding in findings {
+        if finding.repro_command.is_none() {
+            finding.repro_command = Some(cmd.clone());
+        }
+    }
+}

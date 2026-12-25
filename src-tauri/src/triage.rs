@@ -123,7 +123,7 @@ pub fn recalculate_report_metrics(report: &mut ScanReport) {
     let mut low_count = 0usize;
     let mut info_count = 0usize;
     let mut suppressed_count = 0usize;
-    let mut score_deductions = 0u32;
+    let mut deductions = crate::models::SeverityDeductions::default();
 
     for finding in &report.findings {
         if finding.triage_status.is_suppressed() {
@@ -131,16 +131,32 @@ pub fn recalculate_report_metrics(report: &mut ScanReport) {
             continue;
         }
 
-        score_deductions += finding.severity.deduction();
+        let weight = finding.severity.deduction();
         match finding.severity {
-            Severity::Critical => critical_count += 1,
-            Severity::High => high_count += 1,
-            Severity::Medium => medium_count += 1,
-            Severity::Low => low_count += 1,
-            Severity::Info => info_count += 1,
+            Severity::Critical => {
+                critical_count += 1;
+                deductions.critical = deductions.critical.saturating_add(weight);
+            }
+            Severity::High => {
+                high_count += 1;
+                deductions.high = deductions.high.saturating_add(weight);
+            }
+            Severity::Medium => {
+                medium_count += 1;
+                deductions.medium = deductions.medium.saturating_add(weight);
+            }
+            Severity::Low => {
+                low_count += 1;
+                deductions.low = deductions.low.saturating_add(weight);
+            }
+            Severity::Info => {
+                info_count += 1;
+                deductions.info = deductions.info.saturating_add(weight);
+            }
         }
     }
 
+    let security_score = 100u32.saturating_sub(deductions.total());
     report.critical_count = critical_count;
     report.high_count = high_count;
     report.medium_count = medium_count;
@@ -148,7 +164,9 @@ pub fn recalculate_report_metrics(report: &mut ScanReport) {
     report.info_count = info_count;
     report.suppressed_count = suppressed_count;
     report.total_findings = critical_count + high_count + medium_count + low_count + info_count;
-    report.security_score = 100u32.saturating_sub(score_deductions);
+    report.security_score = security_score;
+    report.security_grade = crate::models::grade_for_score(security_score).to_string();
+    report.severity_deductions = Some(deductions);
 }
 
 /// Determines whether Watchdog should emit an alert for a completed scan report.
@@ -171,6 +189,8 @@ mod tests {
             status_code: 200,
             response_time_ms: 42,
             security_score: 100,
+            security_grade: "A+".to_string(),
+            severity_deductions: None,
             total_findings: 0,
             critical_count: 0,
             high_count: 0,
