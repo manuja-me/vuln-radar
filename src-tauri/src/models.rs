@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Critical,
@@ -20,9 +20,19 @@ impl Severity {
             Severity::Info => 1,
         }
     }
+
+    pub fn rank(&self) -> u8 {
+        match self {
+            Severity::Critical => 5,
+            Severity::High => 4,
+            Severity::Medium => 3,
+            Severity::Low => 2,
+            Severity::Info => 1,
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     SecurityHeaders,
@@ -379,6 +389,77 @@ pub struct PathProbeResult {
     pub is_found: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DiffStatus {
+    Added,
+    Resolved,
+    Changed,
+    Unchanged,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SeverityDelta {
+    pub total: i64,
+    pub critical: i64,
+    pub high: i64,
+    pub medium: i64,
+    pub low: i64,
+    pub info: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindingDiff {
+    pub status: DiffStatus,
+    pub finding: Finding,
+    #[serde(default)]
+    pub previous_severity: Option<Severity>,
+    #[serde(default)]
+    pub previous_evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortDiff {
+    pub added_ports: Vec<OpenPort>,
+    pub removed_ports: Vec<OpenPort>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanDiffReport {
+    pub baseline_scan_id: String,
+    pub target_scan_id: String,
+    pub baseline_target_url: String,
+    pub target_target_url: String,
+    pub different_targets: bool,
+    pub baseline_scanned_at: String,
+    pub target_scanned_at: String,
+    pub baseline_score: u32,
+    pub target_score: u32,
+    pub score_delta: i64,
+    pub severity_delta: SeverityDelta,
+    pub added_findings: Vec<FindingDiff>,
+    pub resolved_findings: Vec<FindingDiff>,
+    pub changed_findings: Vec<FindingDiff>,
+    pub unchanged_findings: Vec<FindingDiff>,
+    pub technologies_added: Vec<String>,
+    pub technologies_removed: Vec<String>,
+    #[serde(default)]
+    pub port_diff: Option<PortDiff>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WatchdogAlertPayload {
+    pub target_url: String,
+    pub new_score: u32,
+    pub previous_score: u32,
+    pub critical_count: usize,
+    pub baseline_scan_id: Option<String>,
+    pub current_scan_id: String,
+    pub added_count: usize,
+    pub resolved_count: usize,
+    pub top_added_findings: Vec<String>,
 }
 
 #[cfg(test)]
