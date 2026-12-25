@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { PathProbeResult, WordlistRecord, DynamicWordlistParams } from "$lib/types";
+  import FormField from "./ui/FormField.svelte";
+  import IconButton from "./ui/IconButton.svelte";
   import {
     fetchWordlistsFromBackend,
     saveWordlistToBackend,
@@ -443,13 +445,13 @@
       class="p-2.5 bg-tertiary/10 border border-tertiary/30 rounded text-xs text-tertiary font-mono flex items-center justify-between animate-fade-in"
     >
       <span>{statusMessage}</span>
-      <button
-        type="button"
+      <IconButton
+        label="Dismiss status message"
         onclick={() => (statusMessage = null)}
-        class="text-tertiary hover:opacity-75"
+        class="text-tertiary hover:opacity-75 cursor-pointer"
       >
         <X class="w-3.5 h-3.5" />
-      </button>
+      </IconButton>
     </div>
   {/if}
 
@@ -482,15 +484,20 @@
       <div
         class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[220px]"
       >
-        <span class="font-mono text-[10px] text-outline uppercase tracking-wider font-semibold">
-          Target:
-        </span>
-        <input
-          type="text"
-          bind:value={targetUrl}
-          placeholder="https://api.target.com"
-          class="bg-transparent font-mono text-xs text-on-surface outline-none w-full"
-        />
+        <FormField
+          label="Target:"
+          labelClass="font-mono text-[10px] text-outline uppercase tracking-wider font-semibold"
+        >
+          {#snippet children(id)}
+            <input
+              {id}
+              type="text"
+              bind:value={targetUrl}
+              placeholder="https://api.target.com"
+              class="bg-transparent font-mono text-xs text-on-surface outline-none w-full"
+            />
+          {/snippet}
+        </FormField>
         <span
           class="flex items-center gap-1 px-1.5 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-mono text-[10px] ml-1"
         >
@@ -503,40 +510,50 @@
       <div
         class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high max-w-full sm:max-w-xs"
       >
-        <span class="font-mono text-[10px] text-outline uppercase font-semibold">Wordlist:</span>
-        <select
-          bind:value={selectedPreset}
-          onchange={handlePresetChange}
-          class="bg-transparent font-mono text-xs text-on-surface focus:outline-none cursor-pointer pr-2 py-0 border-0 truncate max-w-[170px] sm:max-w-[210px]"
+        <FormField
+          label="Wordlist:"
+          labelClass="font-mono text-[10px] text-outline uppercase font-semibold"
         >
-          <optgroup label="Built-in Presets" class="bg-surface-container-highest text-on-surface">
-            <option value="sensitive">Built-in Sensitive Dumps (10)</option>
-            <option value="api">Common API Endpoints (10)</option>
-            <option value="git">Git & Backup Artifacts (8)</option>
-            {#each BUILTIN_WORDLISTS as bw}
-              <option value={bw.id}>{bw.name} ({bw.paths.length})</option>
-            {/each}
-          </optgroup>
-          {#if savedWordlists.filter((w) => w.is_custom).length > 0}
-            <optgroup
-              label="Custom SQLite Wordlists"
-              class="bg-surface-container-highest text-on-surface"
+          {#snippet children(id)}
+            <select
+              {id}
+              bind:value={selectedPreset}
+              onchange={handlePresetChange}
+              class="bg-transparent font-mono text-xs text-on-surface focus:outline-none cursor-pointer pr-2 py-0 border-0 truncate max-w-[170px] sm:max-w-[210px]"
             >
-              {#each savedWordlists.filter((w) => w.is_custom) as cw}
-                <option value={cw.id}>{cw.name} ({cw.item_count})</option>
-              {/each}
-            </optgroup>
-          {/if}
-        </select>
+              <optgroup
+                label="Built-in Presets"
+                class="bg-surface-container-highest text-on-surface"
+              >
+                <option value="sensitive">Built-in Sensitive Dumps (10)</option>
+                <option value="api">Common API Endpoints (10)</option>
+                <option value="git">Git & Backup Artifacts (8)</option>
+                {#each BUILTIN_WORDLISTS as bw}
+                  <option value={bw.id}>{bw.name} ({bw.paths.length})</option>
+                {/each}
+              </optgroup>
+              {#if savedWordlists.filter((w) => w.is_custom).length > 0}
+                <optgroup
+                  label="Custom SQLite Wordlists"
+                  class="bg-surface-container-highest text-on-surface"
+                >
+                  {#each savedWordlists.filter((w) => w.is_custom) as cw}
+                    <option value={cw.id}>{cw.name} ({cw.item_count})</option>
+                  {/each}
+                </optgroup>
+              {/if}
+            </select>
+          {/snippet}
+        </FormField>
         {#if isCurrentPresetCustom}
-          <button
-            type="button"
+          <IconButton
+            label="Delete selected custom wordlist"
+            title="Delete this custom wordlist"
             onclick={handleDeleteCustomPreset}
             class="p-1 hover:bg-error/20 text-error rounded border border-error/30 transition-colors cursor-pointer ml-1"
-            title="Delete this custom wordlist"
           >
             <Trash2 class="w-3.5 h-3.5" />
-          </button>
+          </IconButton>
         {/if}
       </div>
 
@@ -630,43 +647,53 @@
       <div class="flex items-center gap-3 flex-wrap">
         <!-- Concurrency Slider -->
         <div class="flex items-center gap-2">
-          <Sliders class="w-3.5 h-3.5 text-outline" />
-          <span class="text-outline uppercase text-[10px]">Workers:</span>
-          <span class="text-on-surface font-semibold font-mono text-xs w-5 text-right">
-            {concurrency}
-          </span>
-          <input
-            class="w-24 h-1 cursor-pointer"
-            max="50"
-            min="1"
-            type="range"
-            bind:value={concurrency}
-            style="background: linear-gradient(to right, var(--color-secondary, #00e5ff) 0%, var(--color-secondary, #00e5ff) {((concurrency -
-              1) /
-              49) *
-              100}%, var(--color-surface-container-high, #333333) {((concurrency - 1) / 49) *
-              100}%, var(--color-surface-container-high, #333333) 100%);"
-            title="Concurrency workers: {concurrency}"
-          />
+          <Sliders class="w-3.5 h-3.5 text-outline" aria-hidden="true" />
+          <FormField label="Workers:" labelClass="text-outline uppercase text-[10px]">
+            {#snippet children(id)}
+              <span class="text-on-surface font-semibold font-mono text-xs w-5 text-right">
+                {concurrency}
+              </span>
+              <input
+                {id}
+                class="w-24 h-1 cursor-pointer"
+                max="50"
+                min="1"
+                type="range"
+                bind:value={concurrency}
+                style="background: linear-gradient(to right, var(--color-secondary, #00e5ff) 0%, var(--color-secondary, #00e5ff) {((concurrency -
+                  1) /
+                  49) *
+                  100}%, var(--color-surface-container-high, #333333) {((concurrency - 1) / 49) *
+                  100}%, var(--color-surface-container-high, #333333) 100%);"
+                title="Concurrency workers: {concurrency}"
+              />
+            {/snippet}
+          </FormField>
         </div>
 
         <!-- Timeout Selector -->
-        <div class="flex items-center gap-1">
-          <span class="text-outline uppercase text-[10px]">Timeout:</span>
-          <div
-            class="bg-surface-container-lowest px-1.5 py-0.5 rounded border border-surface-container-high"
-          >
-            <select
-              bind:value={timeoutMs}
-              class="bg-transparent text-on-surface focus:outline-none cursor-pointer border-0 text-xs font-mono"
+        <FormField
+          label="Timeout:"
+          class="flex items-center gap-1"
+          labelClass="text-outline uppercase text-[10px]"
+        >
+          {#snippet children(id)}
+            <div
+              class="bg-surface-container-lowest px-1.5 py-0.5 rounded border border-surface-container-high"
             >
-              <option value={1000}>1000ms</option>
-              <option value={2500}>2500ms</option>
-              <option value={5000}>5000ms</option>
-              <option value={8000}>8000ms</option>
-            </select>
-          </div>
-        </div>
+              <select
+                {id}
+                bind:value={timeoutMs}
+                class="bg-transparent text-on-surface focus:outline-none cursor-pointer border-0 text-xs font-mono"
+              >
+                <option value={1000}>1000ms</option>
+                <option value={2500}>2500ms</option>
+                <option value={5000}>5000ms</option>
+                <option value={8000}>8000ms</option>
+              </select>
+            </div>
+          {/snippet}
+        </FormField>
 
         <!-- Extensions Filters -->
         <div class="flex items-center gap-1 flex-wrap">
@@ -698,19 +725,22 @@
 
     <!-- Collapsible Paths Editor -->
     {#if showPathsEditor}
-      <div
+      <FormField
+        label="Target Paths (1 per line, leading slash optional, # for comments):"
+        hint={`${parsedPaths.length} unique paths`}
         class="p-3 bg-surface-container-lowest border border-surface-container-high rounded flex flex-col gap-2 animate-fade-in"
+        labelClass="text-xs font-mono text-outline"
+        hintClass="text-xs font-mono text-outline"
       >
-        <div class="flex items-center justify-between text-xs font-mono text-outline">
-          <span>Target Paths (1 per line, leading slash optional, # for comments):</span>
-          <span>{parsedPaths.length} unique paths</span>
-        </div>
-        <textarea
-          bind:value={rawPathsText}
-          rows="6"
-          class="w-full bg-surface-container-low font-mono text-xs text-on-surface p-2.5 rounded border border-surface-container-high outline-none resize-y leading-relaxed"
-          placeholder="/.env&#10;/.git/config&#10;/admin"></textarea>
-      </div>
+        {#snippet children(id)}
+          <textarea
+            {id}
+            bind:value={rawPathsText}
+            rows="6"
+            class="w-full bg-surface-container-low font-mono text-xs text-on-surface p-2.5 rounded border border-surface-container-high outline-none resize-y leading-relaxed"
+            placeholder="/.env&#10;/.git/config&#10;/admin"></textarea>
+        {/snippet}
+      </FormField>
     {/if}
   </section>
 
@@ -802,13 +832,18 @@
       <div
         class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high min-w-[200px]"
       >
-        <Search class="w-3.5 h-3.5 text-outline" />
-        <input
-          type="text"
-          bind:value={filterQuery}
-          placeholder="Filter path, type..."
-          class="bg-transparent font-mono text-xs text-on-surface outline-none w-full placeholder:text-outline"
-        />
+        <Search class="w-3.5 h-3.5 text-outline" aria-hidden="true" />
+        <FormField label="Filter discovered paths" visuallyHidden>
+          {#snippet children(id)}
+            <input
+              {id}
+              type="text"
+              bind:value={filterQuery}
+              placeholder="Filter path, type..."
+              class="bg-transparent font-mono text-xs text-on-surface outline-none w-full placeholder:text-outline"
+            />
+          {/snippet}
+        </FormField>
       </div>
     </div>
   {/if}
@@ -871,18 +906,20 @@
                 <!-- Path Name & Accordion Trigger -->
                 <td class="p-3 font-semibold text-on-surface">
                   <div class="flex items-center gap-2">
-                    <button
-                      type="button"
+                    <IconButton
+                      label={isExpanded
+                        ? `Collapse inline preview for ${item.path}`
+                        : `Expand inline preview for ${item.path}`}
+                      title={isExpanded ? "Collapse inline preview" : "Expand inline preview"}
                       onclick={() => toggleExpand(item.path)}
                       class="p-0.5 text-outline hover:text-on-surface cursor-pointer flex-shrink-0"
-                      title={isExpanded ? "Collapse inline preview" : "Expand inline preview"}
                     >
                       {#if isExpanded}
                         <ChevronDown class="w-3.5 h-3.5 text-secondary" />
                       {:else}
                         <ChevronRight class="w-3.5 h-3.5" />
                       {/if}
-                    </button>
+                    </IconButton>
                     <button
                       type="button"
                       onclick={() => toggleExpand(item.path)}
@@ -918,51 +955,56 @@
                 <!-- Actions -->
                 <td class="p-3 whitespace-nowrap text-right">
                   <div class="flex items-center justify-end gap-1.5">
-                    <button
-                      type="button"
+                    <IconButton
+                      label={isExpanded
+                        ? `Collapse inline content preview for ${item.path}`
+                        : `Expand inline content preview for ${item.path}`}
+                      title={isExpanded
+                        ? "Collapse inline preview"
+                        : "Expand inline content preview"}
                       onclick={() => toggleExpand(item.path)}
                       class="p-1 hover:bg-surface-container-high border border-surface-container-high text-outline hover:text-on-surface rounded cursor-pointer inline-flex items-center {isExpanded
                         ? 'bg-surface-container-high text-on-surface'
                         : ''}"
-                      title={isExpanded
-                        ? "Collapse inline preview"
-                        : "Expand inline content preview"}
                     >
                       <FileCode class="w-3.5 h-3.5" />
-                    </button>
+                    </IconButton>
 
-                    <button
-                      type="button"
+                    <IconButton
+                      label={copiedPath === fullUrl
+                        ? `Copied URL for ${item.path}`
+                        : `Copy full URL for ${item.path}`}
+                      title="Copy full URL to clipboard"
                       onclick={() => copyToClipboard(fullUrl)}
                       class="p-1 hover:bg-surface-container-high border border-surface-container-high text-outline hover:text-on-surface rounded cursor-pointer"
-                      title="Copy full URL to clipboard"
                     >
                       {#if copiedPath === fullUrl}
                         <Check class="w-3.5 h-3.5 text-tertiary" />
                       {:else}
                         <Copy class="w-3.5 h-3.5" />
                       {/if}
-                    </button>
+                    </IconButton>
 
                     {#if onScanReport}
-                      <button
-                        type="button"
+                      <IconButton
+                        label={`Audit ${item.path} in Workspace 01`}
+                        title="Audit endpoint in Workspace 01"
                         onclick={() => onScanReport(fullUrl)}
                         class="p-1 hover:bg-surface-container-high border border-surface-container-high text-secondary hover:text-on-surface rounded cursor-pointer inline-flex items-center"
-                        title="Audit endpoint in Workspace 01"
                       >
                         <Shield class="w-3.5 h-3.5" />
-                      </button>
+                      </IconButton>
                     {/if}
 
                     <a
                       href={fullUrl}
                       target="_blank"
                       rel="noreferrer"
+                      aria-label={`Open ${item.path} in browser`}
                       class="p-1 hover:bg-surface-container-high border border-surface-container-high text-outline hover:text-on-surface rounded cursor-pointer inline-flex items-center"
                       title="Open in browser"
                     >
-                      <ExternalLink class="w-3.5 h-3.5" />
+                      <ExternalLink class="w-3.5 h-3.5" aria-hidden="true" />
                     </a>
                   </div>
                 </td>
@@ -1055,13 +1097,13 @@
     >
       <div class="flex items-center justify-between pb-2 border-b border-surface-container-high">
         <h3 class="font-bold text-sm uppercase font-mono">Save Custom Wordlist</h3>
-        <button
-          type="button"
+        <IconButton
+          label="Close save custom wordlist dialog"
           onclick={() => (showSaveModal = false)}
-          class="text-outline hover:text-on-surface"
+          class="text-outline hover:text-on-surface cursor-pointer"
         >
           <X class="w-4 h-4" />
-        </button>
+        </IconButton>
       </div>
 
       <div class="space-y-3 font-mono text-xs">
@@ -1132,13 +1174,13 @@
           <Wand2 class="w-4 h-4 text-primary" />
           <h3 class="font-bold text-sm uppercase font-mono">Dynamic Wordlist Generator</h3>
         </div>
-        <button
-          type="button"
+        <IconButton
+          label="Close dynamic wordlist generator dialog"
           onclick={() => (showGenModal = false)}
-          class="text-outline hover:text-on-surface"
+          class="text-outline hover:text-on-surface cursor-pointer"
         >
           <X class="w-4 h-4" />
-        </button>
+        </IconButton>
       </div>
 
       <div class="space-y-3 font-mono text-xs">

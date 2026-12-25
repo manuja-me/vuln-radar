@@ -1,5 +1,6 @@
 <script lang="ts">
   import { X, Keyboard, Command } from "lucide-svelte";
+  import IconButton from "./ui/IconButton.svelte";
 
   let {
     isOpen = false,
@@ -49,13 +50,13 @@
             Keyboard Shortcuts
           </h2>
         </div>
-        <button
-          type="button"
+        <IconButton
+          label="Close keyboard shortcuts dialog"
           onclick={onClose}
           class="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)] hover:bg-[var(--color-surface-hover)] rounded-none transition-colors cursor-pointer"
         >
           <X class="w-4 h-4" />
-        </button>
+        </IconButton>
       </div>
 
       <!-- Shortcuts list -->
