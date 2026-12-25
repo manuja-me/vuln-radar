@@ -2,19 +2,7 @@
   import type { MonitorTarget } from "$lib/types";
   import FormField from "./ui/FormField.svelte";
   import IconButton from "./ui/IconButton.svelte";
-  import {
-    Activity,
-    Plus,
-    X,
-    Play,
-    Pause,
-    Clock,
-    RotateCw,
-    Shield,
-    Globe,
-    BellRing,
-    Trash2,
-  } from "lucide-svelte";
+  import { Activity, Plus, X } from "lucide-svelte";
 
   let {
     monitors = [],

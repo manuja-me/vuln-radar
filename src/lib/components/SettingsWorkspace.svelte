@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { MonitorTarget, ScanOptions, ScanReport, WordlistConfig } from "$lib/types";
+  import type { MonitorTarget, ScanOptions, WordlistConfig } from "$lib/types";
   import WordlistSelector from "./WordlistSelector.svelte";
   import FormField from "./ui/FormField.svelte";
   import IconButton from "./ui/IconButton.svelte";
@@ -7,28 +7,17 @@
     Sliders,
     Server,
     Activity,
-    Layers,
     ListFilter,
     Keyboard,
     Database,
-    Globe,
     Plus,
     Trash2,
     Play,
     Pause,
     RotateCw,
-    BellRing,
-    Loader2,
-    CheckCircle2,
-    AlertOctagon,
-    AlertTriangle,
-    ArrowRight,
     Check,
-    Info,
-    Terminal,
     ShieldCheck,
     Sparkles,
-    Download,
     ExternalLink,
     ArrowLeft,
     X,
