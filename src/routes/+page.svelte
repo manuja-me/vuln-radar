@@ -109,9 +109,9 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
-      isExportOpen = false;
-      isExecutiveReportOpen = false;
-      isShortcutsOpen = false;
+      if (document.querySelector("dialog[open]")) {
+        return;
+      }
       scanError = null;
       if (currentWorkspace === "settings" || currentWorkspace === "batch") {
         currentWorkspace = "audit";
@@ -361,7 +361,7 @@
 
 <!-- Application Window Frame Container -->
 <div
-  class="h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
+  class="app-shell-print-hide h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
 >
   <AppHeader {currentWorkspace} currentVersion={currentAppVersion} />
 
