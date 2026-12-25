@@ -1,4 +1,5 @@
 use crate::models::{Category, EndpointReport, Finding, Severity};
+use crate::scanner::http::read_bounded_text;
 use reqwest::Client;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -6,6 +7,8 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use url::Url;
 
+const MAX_ENDPOINT_BODY_BYTES: usize = 256 * 1024;
+const MAX_TITLE_SCAN_BYTES: usize = 16 * 1024;
 const CUSTOM_PATH_CONCURRENCY: usize = 20;
 const MAX_CUSTOM_RESPONSE_BYTES: usize = 65_536;
 
@@ -102,7 +105,7 @@ pub async fn audit_endpoints(
                 .await
             {
                 if resp.status().is_success() {
-                    return resp.text().await.ok();
+                    return read_bounded_text(resp, MAX_ENDPOINT_BODY_BYTES).await.ok();
                 }
             }
         }
@@ -118,7 +121,7 @@ pub async fn audit_endpoints(
                 .await
             {
                 if resp.status().is_success() {
-                    return resp.text().await.ok();
+                    return read_bounded_text(resp, MAX_ENDPOINT_BODY_BYTES).await.ok();
                 }
             }
         }
@@ -415,7 +418,9 @@ async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselinePro
         .and_then(|h| h.to_str().ok())
         .unwrap_or("")
         .to_lowercase();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_bounded_text(resp, MAX_ENDPOINT_BODY_BYTES)
+        .await
+        .unwrap_or_default();
     let content_len = body.len();
     let title = extract_html_title(&body);
 
@@ -430,12 +435,17 @@ async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselinePro
 }
 
 fn extract_html_title(html: &str) -> Option<String> {
-    let lower = html.to_lowercase();
+    let mut end = html.len().min(MAX_TITLE_SCAN_BYTES);
+    while end > 0 && !html.is_char_boundary(end) {
+        end -= 1;
+    }
+    let prefix = &html[..end];
+    let lower = prefix.to_ascii_lowercase();
     let start_tag = "<title>";
     let end_tag = "</title>";
     if let Some(start_idx) = lower.find(start_tag) {
         if let Some(end_idx) = lower[start_idx..].find(end_tag) {
-            let title = &html[start_idx + start_tag.len()..start_idx + end_idx];
+            let title = &prefix[start_idx + start_tag.len()..start_idx + end_idx];
             return Some(title.trim().to_string());
         }
     }
@@ -787,7 +797,9 @@ async fn probe_vulnerable_paths(
                 .unwrap_or("")
                 .to_lowercase();
 
-            let body = resp.text().await.unwrap_or_default();
+            let body = read_bounded_text(resp, MAX_ENDPOINT_BODY_BYTES)
+                .await
+                .unwrap_or_default();
 
             // Anti-false-positive check: compare against baseline soft-404
             if matches_baseline(&baseline, &content_type, &body, &final_url, &base_url) {
@@ -1037,10 +1049,127 @@ fn get_vulnerability_path_definitions() -> Vec<PathProbeDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scanner::http::test_utils::build_high_ratio_gzip;
     use std::future::Future;
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn test_extract_html_title_bounded_and_utf8_safe() {
+        assert_eq!(
+            extract_html_title("<html><head><TITLE>  My Page  </TITLE></head></html>"),
+            Some("My Page".to_string())
+        );
+
+        // Multi-byte Unicode characters whose Unicode lowercase changes byte length (e.g. 'İ')
+        let unicode_html = "<html><head><!-- İİİİ --><title>Safe Title</title></head></html>";
+        assert_eq!(
+            extract_html_title(unicode_html),
+            Some("Safe Title".to_string())
+        );
+
+        // Title placed past MAX_TITLE_SCAN_BYTES is not scanned
+        let mut oversized = "a".repeat(MAX_TITLE_SCAN_BYTES + 128);
+        oversized.push_str("<title>Hidden</title>");
+        assert_eq!(extract_html_title(&oversized), None);
+    }
+
+    #[tokio::test]
+    async fn test_audit_endpoints_caps_50mb_plain_and_high_ratio_gzip() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let gzip_robots = Arc::new(build_high_ratio_gzip(
+                b"User-agent: *\nDisallow: /admin-secret\n# ",
+                b'A',
+                8 * 1024 * 1024,
+            ));
+            let gzip_env = Arc::new(build_high_ratio_gzip(
+                b"DB_PASSWORD=supersecret\nAPP_KEY=base64:1234\n# ",
+                b'B',
+                8 * 1024 * 1024,
+            ));
+
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let gzip_robots = gzip_robots.clone();
+                let gzip_env = gzip_env.clone();
+                tokio::spawn(async move {
+                    let mut req_buf = [0u8; 2048];
+                    let n = socket.read(&mut req_buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&req_buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+
+                    match path {
+                        "/robots.txt" => {
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                gzip_robots.len()
+                            );
+                            let _ = socket.write_all(header.as_bytes()).await;
+                            let _ = socket.write_all(&gzip_robots).await;
+                        }
+                        "/.env" => {
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                gzip_env.len()
+                            );
+                            let _ = socket.write_all(header.as_bytes()).await;
+                            let _ = socket.write_all(&gzip_env).await;
+                        }
+                        "/.well-known/security.txt" | "/custom-huge" => {
+                            let total: usize = 50 * 1024 * 1024;
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                total
+                            );
+                            if socket.write_all(header.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            let chunk = vec![b'X'; 16 * 1024];
+                            let mut sent = 0;
+                            while sent < total {
+                                let to_send = (total - sent).min(chunk.len());
+                                if socket.write_all(&chunk[..to_send]).await.is_err() {
+                                    break;
+                                }
+                                sent += to_send;
+                            }
+                        }
+                        _ => {
+                            let _ = socket
+                                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let client = Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let base_url = Url::parse(&format!("http://{}", addr)).unwrap();
+        let custom_paths = vec!["/custom-huge".to_string()];
+
+        let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
+
+        // High-ratio gzip /robots.txt was capped at 256 KiB and still parsed the disallowed path
+        assert!(report.robots_txt_found);
+        assert!(report
+            .sensitive_disallowed_paths
+            .contains(&"/admin-secret".to_string()));
+        // Oversized 50 MiB security.txt was rejected by Content-Length pre-check
+        assert!(!report.security_txt_found);
+        // High-ratio gzip /.env was capped at 256 KiB and still confirmed as exposed
+        assert!(findings.iter().any(|f| f.id == "exposed-env-file"));
+    }
 
     struct TestResponse {
         status: u16,

@@ -1,7 +1,11 @@
+use crate::scanner::http::{read_bounded_json, read_bounded_text};
 use reqwest::Client;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::time::Duration;
+
+const MAX_HACKERTARGET_BYTES: usize = 512 * 1024;
+const MAX_CRTSH_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct CrtShEntry {
@@ -33,7 +37,7 @@ pub async fn discover_subdomains(client: &Client, domain: &str) -> Vec<String> {
             .await
         {
             if resp.status().is_success() {
-                if let Ok(text) = resp.text().await {
+                if let Ok(text) = read_bounded_text(resp, MAX_HACKERTARGET_BYTES).await {
                     let mut found = Vec::new();
                     for line in text.lines() {
                         if let Some((sub, _)) = line.split_once(',') {
@@ -62,7 +66,9 @@ pub async fn discover_subdomains(client: &Client, domain: &str) -> Vec<String> {
             .await
         {
             if resp.status().is_success() {
-                if let Ok(entries) = resp.json::<Vec<CrtShEntry>>().await {
+                if let Ok(entries) =
+                    read_bounded_json::<Vec<CrtShEntry>>(resp, MAX_CRTSH_BYTES).await
+                {
                     let mut found = Vec::new();
                     for entry in entries {
                         if let Some(names) = entry.name_value {

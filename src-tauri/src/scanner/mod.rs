@@ -4,6 +4,7 @@ pub mod dns;
 pub mod endpoints;
 pub mod headers;
 pub mod heuristics;
+pub mod http;
 pub mod leaks;
 pub mod ports;
 pub mod rce;
@@ -152,7 +153,7 @@ pub async fn run_scan(
         .build()
         .map_err(|e| format!("Failed to initialize recon HTTP client: {}", e))?;
 
-    let mut response = validated.response;
+    let response = validated.response;
 
     let duration_ms = start_time.elapsed().as_millis() as u64;
     let status_code = response.status().as_u16();
@@ -174,22 +175,16 @@ pub async fn run_scan(
         .collect();
 
     // Protect against OOM / decompression bombs (Cap HTML body parsing to 5MB, hard stream cap at 10MB)
-    let content_len = response.content_length().unwrap_or(0);
-    if content_len > 10 * 1024 * 1024 {
-        return Err("Target response payload exceeds safe 10MB limit.".to_string());
-    }
-
-    let mut body_bytes = Vec::new();
-    let max_bytes = 10 * 1024 * 1024;
-    while let Ok(Some(chunk)) = response.chunk().await {
-        if body_bytes.len() + chunk.len() > max_bytes {
-            let remaining = max_bytes.saturating_sub(body_bytes.len());
-            body_bytes.extend_from_slice(&chunk[..remaining]);
-            break;
+    const MAX_MAIN_PAGE_BYTES: usize = 10 * 1024 * 1024;
+    const MAX_HTML_PARSE_BYTES: usize = 5 * 1024 * 1024;
+    let body_bytes = match http::read_bounded_bytes(response, MAX_MAIN_PAGE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(http::BoundedReadError::ContentLengthExceeded { .. }) => {
+            return Err("Target response payload exceeds safe 10MB limit.".to_string());
         }
-        body_bytes.extend_from_slice(&chunk);
-    }
-    let capped_bytes = &body_bytes[..body_bytes.len().min(5 * 1024 * 1024)];
+        Err(_) => Vec::new(),
+    };
+    let capped_bytes = &body_bytes[..body_bytes.len().min(MAX_HTML_PARSE_BYTES)];
     let html_body = String::from_utf8_lossy(capped_bytes).to_string();
 
     // Baseline signature entropy evaluation for anomaly classification
