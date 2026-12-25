@@ -41,6 +41,43 @@ export const CATEGORY_OPTIONS: { value: Category; label: string }[] = (
   Object.entries(CATEGORY_LABELS) as [Category, string][]
 ).map(([value, label]) => ({ value, label }));
 
+export type TriageStatus = "open" | "confirmed" | "false_positive" | "accepted_risk";
+
+export const TRIAGE_STATUS_LABELS: Record<TriageStatus, string> = {
+  open: "Open",
+  confirmed: "Confirmed",
+  false_positive: "False Positive",
+  accepted_risk: "Accepted Risk",
+};
+
+export function isSuppressedStatus(status?: TriageStatus | null): boolean {
+  return status === "false_positive" || status === "accepted_risk";
+}
+
+export interface TriageRule {
+  id: string;
+  host_scope: string;
+  finding_id: string;
+  evidence_match?: string | null;
+  status: TriageStatus;
+  note?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TriageUpdateResult {
+  rule?: TriageRule | null;
+  report?: ScanReport | null;
+}
+
+export interface TriageChangePayload {
+  findingId: string;
+  status: TriageStatus;
+  scope: "host" | "global";
+  note: string;
+  evidenceMatch?: string;
+}
+
 export interface Finding {
   id: string;
   title: string;
@@ -53,6 +90,9 @@ export interface Finding {
   owasp_category: string;
   cve_id?: string | null;
   references: string[];
+  triage_status?: TriageStatus;
+  triage_note?: string | null;
+  triage_rule_id?: string | null;
 }
 
 export interface ScanSummary {
@@ -67,6 +107,7 @@ export interface ScanSummary {
   medium_count: number;
   low_count: number;
   info_count: number;
+  suppressed_count?: number;
 }
 
 export type WordlistCategory =
@@ -196,6 +237,7 @@ export interface ScanReport {
   medium_count: number;
   low_count: number;
   info_count: number;
+  suppressed_count?: number;
   findings: Finding[];
   server_info?: string | null;
   technologies_detected: string[];

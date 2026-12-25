@@ -10,7 +10,7 @@ pub mod ports;
 pub mod rce;
 pub mod subdomains;
 
-use crate::models::{Finding, ScanOptions, ScanReport, Severity};
+use crate::models::{Finding, ScanOptions, ScanReport};
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION};
 use reqwest::{Client, Response};
@@ -450,43 +450,24 @@ pub async fn run_scan(
     all_findings.extend(rce_findings);
 
     // 6. Calculate Metrics & Security Score
-    let mut critical_count = 0;
-    let mut high_count = 0;
-    let mut medium_count = 0;
-    let mut low_count = 0;
-    let mut info_count = 0;
-    let mut score_deductions = 0u32;
-
-    for finding in &all_findings {
-        score_deductions += finding.severity.deduction();
-        match finding.severity {
-            Severity::Critical => critical_count += 1,
-            Severity::High => high_count += 1,
-            Severity::Medium => medium_count += 1,
-            Severity::Low => low_count += 1,
-            Severity::Info => info_count += 1,
-        }
-    }
-
-    let security_score = 100u32.saturating_sub(score_deductions);
-    let total_findings = all_findings.len();
     let scan_seq = SCAN_ID_SEQ.fetch_add(1, Ordering::Relaxed);
     let scan_id = format!("scan_{}_{}", Utc::now().timestamp_millis(), scan_seq);
     let port_report_opt = port_scan_enabled.then_some(port_report);
 
-    Ok(ScanReport {
+    let mut report = ScanReport {
         id: scan_id,
         target_url: parsed_url.to_string(),
         scanned_at: Utc::now().to_rfc3339(),
         status_code,
         response_time_ms: duration_ms,
-        security_score,
-        total_findings,
-        critical_count,
-        high_count,
-        medium_count,
-        low_count,
-        info_count,
+        security_score: 100,
+        total_findings: 0,
+        critical_count: 0,
+        high_count: 0,
+        medium_count: 0,
+        low_count: 0,
+        info_count: 0,
+        suppressed_count: 0,
         findings: all_findings,
         server_info,
         technologies_detected: detected_tech,
@@ -495,7 +476,10 @@ pub async fn run_scan(
         dns_security: Some(dns_report),
         endpoint_report: Some(endpoint_report),
         port_report: port_report_opt,
-    })
+    };
+
+    crate::triage::recalculate_report_metrics(&mut report);
+    Ok(report)
 }
 
 #[cfg(test)]

@@ -537,6 +537,7 @@ mod tests {
             medium_count,
             low_count,
             info_count,
+            suppressed_count: 0,
             findings,
             server_info: Some("nginx".to_string()),
             technologies_detected: techs.into_iter().map(String::from).collect(),
