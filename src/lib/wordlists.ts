@@ -1,9 +1,4 @@
-import type {
-  WordlistItem,
-  WordlistCategory,
-  WordlistRecord,
-  DynamicWordlistParams,
-} from "$lib/types";
+import type { WordlistItem, WordlistRecord, DynamicWordlistParams } from "$lib/types";
 
 export const BUILTIN_WORDLISTS: WordlistItem[] = [
   {
