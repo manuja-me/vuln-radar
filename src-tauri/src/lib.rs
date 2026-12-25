@@ -2,6 +2,7 @@
 
 pub mod db;
 pub mod models;
+pub mod sarif;
 pub mod scanner;
 pub mod server;
 pub mod wordlists;
@@ -541,6 +542,16 @@ fn export_report_markdown(report: ScanReport) -> String {
 }
 
 #[tauri::command]
+fn export_report_sarif(report: ScanReport) -> Result<String, String> {
+    sarif::export_report_sarif(&report)
+}
+
+#[tauri::command]
+fn export_fleet_sarif(reports: Vec<ScanReport>) -> Result<String, String> {
+    sarif::export_fleet_sarif(&reports)
+}
+
+#[tauri::command]
 async fn minimize_window(window: tauri::Window) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
 }
@@ -736,6 +747,8 @@ pub fn run() {
             delete_monitor,
             toggle_monitor,
             export_report_markdown,
+            export_report_sarif,
+            export_fleet_sarif,
             get_wordlists,
             save_wordlist,
             delete_wordlist,
