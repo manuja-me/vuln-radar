@@ -1177,6 +1177,8 @@ mod triage_integration_tests {
             status_code: 200,
             response_time_ms: 50,
             security_score: 100,
+            security_grade: "A+".to_string(),
+            severity_deductions: None,
             total_findings: 0,
             critical_count: 0,
             high_count: 0,
