@@ -12,6 +12,8 @@
     downloadWordlistFromServer,
   } from "$lib/wordlists";
   import type { WordlistConfig, WordlistItem, WordlistRecord } from "$lib/types";
+  import FormField from "./ui/FormField.svelte";
+  import IconButton from "./ui/IconButton.svelte";
   import {
     Folder,
     FileText,
@@ -64,6 +66,7 @@
   let backendUnavailable = $state<boolean>(false);
   let generatorError = $state<string | null>(null);
   let saveFeedbackMessage = $state<string | null>(null);
+  let fileInputEl = $state<HTMLInputElement | null>(null);
 
   // Dynamic Generator Form State
   let genBaseWords = $state<string>(
@@ -430,13 +433,13 @@
         <Check class="w-3.5 h-3.5 text-emerald-400" />
         <span>{saveFeedbackMessage}</span>
       </div>
-      <button
-        type="button"
+      <IconButton
+        label="Dismiss feedback message"
         onclick={() => (saveFeedbackMessage = null)}
         class="text-emerald-400 hover:text-white cursor-pointer"
       >
         ×
-      </button>
+      </IconButton>
     </div>
   {/if}
 
@@ -458,7 +461,7 @@
         <select
           id="wordlist-cat-select"
           bind:value={selectedCategory}
-          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] focus:outline-none cursor-pointer"
+          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] cursor-pointer"
         >
           <option value="all">ALL CATEGORIES ({wordlists.length})</option>
           <option value="paths">COMMON WEB PATHS</option>
@@ -482,7 +485,7 @@
           id="wordlist-preset-select"
           value={selectedPreset}
           onchange={(e) => handlePresetChange((e.target as HTMLSelectElement).value)}
-          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] focus:outline-none cursor-pointer"
+          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] cursor-pointer"
         >
           {#each WORDLIST_PRESETS as preset}
             <option value={preset.id}>{preset.name.toUpperCase()}</option>
@@ -508,14 +511,14 @@
         >
           DESELECT ALL
         </button>
-        <button
-          type="button"
+        <IconButton
+          label="Reset wordlists to recommended defaults"
+          title="Reset to recommended defaults"
           onclick={resetToDefault}
           class="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-headline)] border border-[var(--color-hairline)] bg-[var(--color-canvas)] hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
-          title="Reset to recommended defaults"
         >
           <RotateCcw class="w-3.5 h-3.5" />
-        </button>
+        </IconButton>
       </div>
     </div>
 
@@ -527,13 +530,19 @@
       <div class="relative flex-1">
         <Search
           class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] pointer-events-none"
+          aria-hidden="true"
         />
-        <input
-          type="text"
-          bind:value={searchQuery}
-          placeholder="Search wordlists by name, keyword, or path (e.g., .env, /admin)..."
-          class="w-full pl-9 pr-3 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-signal-red)] focus:outline-none"
-        />
+        <FormField label="Search wordlists" visuallyHidden>
+          {#snippet children(id)}
+            <input
+              {id}
+              type="text"
+              bind:value={searchQuery}
+              placeholder="Search wordlists by name, keyword, or path (e.g., .env, /admin)..."
+              class="w-full pl-9 pr-3 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-signal-red)]"
+            />
+          {/snippet}
+        </FormField>
       </div>
 
       <!-- Action Toggles -->
@@ -554,15 +563,25 @@
           <span>GENERATOR</span>
         </button>
 
-        <!-- Hidden file input for .txt file -->
-        <label
+        <!-- Keyboard-accessible trigger for .txt file import -->
+        <input
+          bind:this={fileInputEl}
+          type="file"
+          accept=".txt"
+          onchange={handleFileUpload}
+          class="hidden"
+          tabindex="-1"
+          aria-hidden="true"
+        />
+        <button
+          type="button"
+          onclick={() => fileInputEl?.click()}
           class="px-2.5 py-1.5 text-xs font-bold uppercase bg-[var(--color-canvas)] hover:bg-[var(--color-surface-hover)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] flex items-center gap-1.5 transition-colors cursor-pointer"
           title="Import wordlist from .txt file on filesystem"
         >
           <Upload class="w-3 h-3 text-[var(--color-signal-red)]" />
           <span>LOAD .TXT</span>
-          <input type="file" accept=".txt" onchange={handleFileUpload} class="hidden" />
-        </label>
+        </button>
 
         <button
           type="button"
@@ -626,7 +645,7 @@
             id="gen-keywords"
             type="text"
             bind:value={genBaseWords}
-            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500 focus:outline-none"
+            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500"
           />
         </div>
 
@@ -641,7 +660,7 @@
             id="gen-directories"
             type="text"
             bind:value={genDirectories}
-            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500 focus:outline-none"
+            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500"
           />
         </div>
 
@@ -656,7 +675,7 @@
             id="gen-extensions"
             type="text"
             bind:value={genExtensions}
-            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500 focus:outline-none"
+            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500"
           />
         </div>
       </div>
@@ -807,34 +826,49 @@
         </button>
       </div>
 
-      <textarea
-        bind:value={customInputText}
-        oninput={handleCustomTextChange}
-        rows={5}
-        placeholder="/internal-dashboard&#10;/backup/db_2026.sql&#10;/auth/v2/keys&#10;/.private.key"
-        class="w-full p-2.5 text-xs font-mono bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] rounded-none focus:border-[var(--color-signal-red)] focus:outline-none"
-      ></textarea>
+      <FormField label="Custom target paths" visuallyHidden>
+        {#snippet children(id)}
+          <textarea
+            {id}
+            bind:value={customInputText}
+            oninput={handleCustomTextChange}
+            rows={5}
+            placeholder="/internal-dashboard&#10;/backup/db_2026.sql&#10;/auth/v2/keys&#10;/.private.key"
+            class="w-full p-2.5 text-xs font-mono bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] rounded-none focus:border-[var(--color-signal-red)]"
+          ></textarea>
+        {/snippet}
+      </FormField>
 
       <!-- Save custom paths to SQLite & File System -->
       <div
         class="p-3 bg-[var(--color-canvas)] border border-[var(--color-hairline)] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3"
       >
         <div class="flex items-center gap-2 flex-1">
-          <input
-            type="text"
-            bind:value={customSaveName}
-            placeholder="Wordlist Title (e.g. Corporate Admin Endpoints)..."
-            class="px-2.5 py-1 text-xs bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] font-mono flex-1 focus:outline-none focus:border-[var(--color-signal-red)]"
-          />
-          <select
-            bind:value={customSaveCategory}
-            class="appearance-none px-2 py-1 pr-7 text-xs bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] font-mono cursor-pointer"
-          >
-            <option value="custom">CATEGORY: CUSTOM</option>
-            <option value="paths">CATEGORY: PATHS</option>
-            <option value="files">CATEGORY: FILES</option>
-            <option value="directories">CATEGORY: DIRECTORIES</option>
-          </select>
+          <FormField label="Custom wordlist title" visuallyHidden>
+            {#snippet children(id)}
+              <input
+                {id}
+                type="text"
+                bind:value={customSaveName}
+                placeholder="Wordlist Title (e.g. Corporate Admin Endpoints)..."
+                class="px-2.5 py-1 text-xs bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] font-mono flex-1 focus:border-[var(--color-signal-red)]"
+              />
+            {/snippet}
+          </FormField>
+          <FormField label="Custom wordlist category" visuallyHidden>
+            {#snippet children(id)}
+              <select
+                {id}
+                bind:value={customSaveCategory}
+                class="appearance-none px-2 py-1 pr-7 text-xs bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] font-mono cursor-pointer"
+              >
+                <option value="custom">CATEGORY: CUSTOM</option>
+                <option value="paths">CATEGORY: PATHS</option>
+                <option value="files">CATEGORY: FILES</option>
+                <option value="directories">CATEGORY: DIRECTORIES</option>
+              </select>
+            {/snippet}
+          </FormField>
         </div>
 
         <button
@@ -998,14 +1032,14 @@
             <!-- Right: Actions (Inspect / Copy / Delete if custom) -->
             <div class="flex items-center gap-2 self-end md:self-center flex-shrink-0">
               {#if wordlist.isCustom}
-                <button
-                  type="button"
+                <IconButton
+                  label={`Delete custom wordlist ${wordlist.name}`}
+                  title="Delete custom wordlist from SQLite and file system"
                   onclick={() => handleDeleteCustomWordlist(wordlist.id, wordlist.name)}
                   class="p-1.5 text-red-500 hover:bg-red-500/10 border border-red-500/20 rounded-none cursor-pointer transition-colors"
-                  title="Delete custom wordlist from SQLite and file system"
                 >
                   <Trash2 class="w-3 h-3" />
-                </button>
+                </IconButton>
               {/if}
 
               <!-- Download as Text File via HTTP Server -->
