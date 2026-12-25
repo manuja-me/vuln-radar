@@ -90,6 +90,11 @@
   let copiedPath = $state<string | null>(null);
   let copiedContentPath = $state<string | null>(null);
   let expandedPaths = $state<Record<string, boolean>>({});
+  let fetchedBodies = $state<Record<string, string | null>>({});
+  let loadingBodyPaths = $state<Record<string, boolean>>({});
+  let bodyErrorPaths = $state<Record<string, string | null>>({});
+  let activeScanUrl = $state<string>("");
+  let scanGeneration = 0;
   let showPathsEditor = $state<boolean>(false);
   let showSaveModal = $state<boolean>(false);
   let showGenModal = $state<boolean>(false);
@@ -169,23 +174,79 @@
     });
   });
 
-  const contentCount = $derived(results.filter((r) => r.has_content).length);
-  const status200Count = $derived(results.filter((r) => r.status === 200).length);
-  const status403Count = $derived(results.filter((r) => r.status === 403).length);
-  const status3xxCount = $derived(results.filter((r) => r.status >= 300 && r.status < 400).length);
+  const badgeCounts = $derived.by(() => {
+    let content = 0;
+    let status200 = 0;
+    let status403 = 0;
+    let status3xx = 0;
+
+    for (const r of results) {
+      if (r.has_content) content++;
+      if (r.status === 200) status200++;
+      else if (r.status === 403) status403++;
+      else if (r.status >= 300 && r.status < 400) status3xx++;
+    }
+
+    return { content, status200, status403, status3xx };
+  });
   const builtinWordlists = $derived(savedWordlists.filter((w) => !w.is_custom));
   const customWordlists = $derived(savedWordlists.filter((w) => w.is_custom));
   const isCurrentPresetCustom = $derived(
     savedWordlists.some((w) => w.id === selectedPreset && w.is_custom)
   );
 
+  const PATH_BODY_CAP_BYTES = 65_536;
+
   async function invokeTauri<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<T>(cmd, args);
   }
 
-  function toggleExpand(path: string) {
-    expandedPaths[path] = !expandedPaths[path];
+  async function loadPathBody(path: string) {
+    const baseUrl = (activeScanUrl || targetUrl).trim();
+    if (!baseUrl) return;
+
+    const generation = scanGeneration;
+    loadingBodyPaths[path] = true;
+    bodyErrorPaths[path] = null;
+
+    try {
+      const body = await invokeTauri<string | null>("fetch_path_body", {
+        targetUrl: baseUrl,
+        path,
+        timeoutSeconds: Math.ceil(Number(timeoutMs) / 1000) || 5,
+        allowInsecureTls,
+      });
+      if (generation !== scanGeneration) return;
+      fetchedBodies[path] = body ?? null;
+    } catch (e: unknown) {
+      if (generation !== scanGeneration) return;
+      bodyErrorPaths[path] =
+        typeof e === "string"
+          ? e
+          : e instanceof Error
+            ? e.message
+            : "Failed to load response preview.";
+    } finally {
+      if (generation === scanGeneration) {
+        loadingBodyPaths[path] = false;
+      }
+    }
+  }
+
+  function toggleExpand(item: PathProbeResult) {
+    const nextExpanded = !expandedPaths[item.path];
+    expandedPaths[item.path] = nextExpanded;
+
+    if (
+      nextExpanded &&
+      item.has_content &&
+      item.body == null &&
+      !(item.path in fetchedBodies) &&
+      !loadingBodyPaths[item.path]
+    ) {
+      void loadPathBody(item.path);
+    }
   }
 
   async function copyContent(content: string, path: string) {
@@ -237,6 +298,11 @@
     completedProbes = 0;
     totalProbes = parsedPaths.length;
     expandedPaths = {};
+    fetchedBodies = {};
+    loadingBodyPaths = {};
+    bodyErrorPaths = {};
+    activeScanUrl = url;
+    scanGeneration += 1;
 
     const seenPaths = new Set<string>();
 
@@ -294,6 +360,58 @@
     }
   }
 
+  async function readCappedResponseBody(
+    resp: Response,
+    capBytes: number
+  ): Promise<{ text: string | null; bytesRead: number }> {
+    if (!resp.body) {
+      return { text: null, bytesRead: 0 };
+    }
+
+    const reader = resp.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let bytesRead = 0;
+
+    try {
+      while (bytesRead < capBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+
+        const remaining = capBytes - bytesRead;
+        if (value.byteLength > remaining) {
+          chunks.push(value.subarray(0, remaining));
+          bytesRead += remaining;
+          await reader.cancel();
+          break;
+        }
+
+        chunks.push(value);
+        bytesRead += value.byteLength;
+      }
+    } catch {
+      try {
+        await reader.cancel();
+      } catch {}
+    }
+
+    if (bytesRead === 0) {
+      return { text: null, bytesRead: 0 };
+    }
+
+    const merged = new Uint8Array(bytesRead);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    return {
+      text: new TextDecoder("utf-8", { fatal: false }).decode(merged),
+      bytesRead,
+    };
+  }
+
   async function clientSideFallbackScan(baseUrl: string, paths: string[]) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const probeResults: PathProbeResult[] = [];
@@ -312,14 +430,28 @@
         const elapsed = Math.round(performance.now() - start);
         const status = resp.status;
         const contentType = resp.headers.get("content-type") || "unknown";
+        const isFound = status !== 404 && status !== 0;
+        const headerLenRaw = resp.headers.get("content-length");
+        const headerLen =
+          headerLenRaw !== null && /^\d+$/.test(headerLenRaw.trim())
+            ? Number.parseInt(headerLenRaw.trim(), 10)
+            : null;
         let body: string | null = null;
-        let contentLen = 0;
+        let contentLen = headerLen ?? 0;
 
-        try {
-          const text = await resp.text();
-          contentLen = text.length;
-          body = text.slice(0, 65536);
-        } catch {}
+        if (!isFound) {
+          await resp.body?.cancel().catch(() => {});
+        } else {
+          try {
+            const { text, bytesRead } = await readCappedResponseBody(resp, PATH_BODY_CAP_BYTES);
+            body = text;
+            if (headerLen === null) {
+              contentLen = bytesRead;
+            }
+          } catch {}
+        }
+
+        const hasContent = contentLen > 0 && isFound;
 
         const item: PathProbeResult = {
           path: p,
@@ -327,9 +459,9 @@
           content_length: contentLen,
           content_type: contentType,
           response_time_ms: elapsed,
-          has_content: contentLen > 0,
-          is_found: status < 400,
-          body,
+          has_content: hasContent,
+          is_found: isFound,
+          body: hasContent ? body : null,
         };
         probeResults.push(item);
         results = [...probeResults];
@@ -908,7 +1040,7 @@
           <span
             class="bg-surface-container-lowest px-1 py-0.2 rounded text-secondary font-semibold"
           >
-            {contentCount}
+            {badgeCounts.content}
           </span>
         </button>
 
@@ -923,7 +1055,7 @@
           <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
           <span>200 OK</span>
           <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-tertiary font-semibold">
-            {status200Count}
+            {badgeCounts.status200}
           </span>
         </button>
 
@@ -938,7 +1070,7 @@
           <span class="w-1.5 h-1.5 rounded-full bg-error"></span>
           <span>403 Forbidden</span>
           <span class="bg-surface-container-lowest px-1 py-0.2 rounded text-error font-semibold">
-            {status403Count}
+            {badgeCounts.status403}
           </span>
         </button>
 
@@ -955,7 +1087,7 @@
           <span
             class="bg-surface-container-lowest px-1 py-0.2 rounded text-secondary font-semibold"
           >
-            {status3xxCount}
+            {badgeCounts.status3xx}
           </span>
         </button>
       </div>
@@ -1017,8 +1149,12 @@
             </tr>
           {:else}
             {#each filteredResults as item (item.path)}
-              {@const fullUrl = `${targetUrl.replace(/\/+$/, "")}${item.path}`}
+              {@const fullUrl = `${(activeScanUrl || targetUrl).replace(/\/+$/, "")}${item.path}`}
               {@const isExpanded = !!expandedPaths[item.path]}
+              {@const previewBody =
+                item.path in fetchedBodies ? fetchedBodies[item.path] : (item.body ?? null)}
+              {@const isLoadingBody = !!loadingBodyPaths[item.path]}
+              {@const bodyError = bodyErrorPaths[item.path]}
               <tr
                 class="hover:bg-surface-container transition-colors {isExpanded
                   ? 'bg-surface-container/60'
@@ -1043,7 +1179,7 @@
                         ? `Collapse inline preview for ${item.path}`
                         : `Expand inline preview for ${item.path}`}
                       title={isExpanded ? "Collapse inline preview" : "Expand inline preview"}
-                      onclick={() => toggleExpand(item.path)}
+                      onclick={() => toggleExpand(item)}
                       class="p-0.5 text-outline hover:text-on-surface cursor-pointer flex-shrink-0"
                     >
                       {#if isExpanded}
@@ -1054,7 +1190,7 @@
                     </IconButton>
                     <button
                       type="button"
-                      onclick={() => toggleExpand(item.path)}
+                      onclick={() => toggleExpand(item)}
                       class="truncate text-left hover:underline cursor-pointer text-secondary font-code-inline"
                     >
                       {item.path}
@@ -1094,7 +1230,7 @@
                       title={isExpanded
                         ? "Collapse inline preview"
                         : "Expand inline content preview"}
-                      onclick={() => toggleExpand(item.path)}
+                      onclick={() => toggleExpand(item)}
                       class="p-1 hover:bg-surface-container-high border border-surface-container-high text-outline hover:text-on-surface rounded cursor-pointer inline-flex items-center {isExpanded
                         ? 'bg-surface-container-high text-on-surface'
                         : ''}"
@@ -1162,10 +1298,10 @@
                           </span>
                         </div>
                         <div class="flex items-center gap-2">
-                          {#if item.body}
+                          {#if previewBody}
                             <button
                               type="button"
-                              onclick={() => copyContent(item.body || "", item.path)}
+                              onclick={() => copyContent(previewBody, item.path)}
                               class="px-2 py-0.5 bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-sm rounded flex items-center gap-1 cursor-pointer transition-colors"
                             >
                               {#if copiedContentPath === item.path}
@@ -1201,9 +1337,35 @@
                       </div>
 
                       <!-- Response Snippet Box -->
-                      {#if item.body}
+                      {#if isLoadingBody}
+                        <div
+                          class="p-4 flex items-center justify-center gap-2 text-outline text-xs"
+                        >
+                          <Loader2 class="w-3.5 h-3.5 animate-spin text-secondary" />
+                          <span>Loading response preview...</span>
+                        </div>
+                      {:else if bodyError}
+                        <div
+                          class="p-3 bg-error-container/15 border border-error/40 rounded flex items-center justify-between gap-3 text-xs text-error"
+                        >
+                          <div class="flex items-center gap-2 min-w-0">
+                            <AlertTriangle class="w-3.5 h-3.5 flex-shrink-0" />
+                            <span class="truncate">
+                              Failed to load response preview: {bodyError}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onclick={() => loadPathBody(item.path)}
+                            class="px-2 py-0.5 bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-sm rounded flex items-center gap-1 cursor-pointer flex-shrink-0 transition-colors"
+                          >
+                            <RefreshCw class="w-3 h-3" />
+                            <span>Retry</span>
+                          </button>
+                        </div>
+                      {:else if previewBody}
                         <pre
-                          class="p-3 bg-surface-container-lowest rounded font-code-inline text-xs text-on-surface overflow-x-auto max-h-64 whitespace-pre-wrap break-all leading-relaxed select-text border border-surface-container-high">{item.body}</pre>
+                          class="p-3 bg-surface-container-lowest rounded font-code-inline text-xs text-on-surface overflow-x-auto max-h-64 whitespace-pre-wrap break-all leading-relaxed select-text border border-surface-container-high">{previewBody}</pre>
                       {:else}
                         <div class="p-4 text-center text-outline text-xs">
                           No body payload returned for HTTP {item.status}.
