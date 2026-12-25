@@ -520,7 +520,17 @@ pub async fn start_wordlist_http_server(db: Arc<Database>) -> u16 {
                         };
 
                         let (filename, content) = if !id.is_empty() {
-                            if let Ok(Some(record)) = db_clone.get_wordlist_by_id(&id) {
+                            let db_lookup = Arc::clone(&db_clone);
+                            let id_lookup = id.clone();
+                            let db_record = tokio::task::spawn_blocking(move || {
+                                db_lookup.get_wordlist_by_id(&id_lookup)
+                            })
+                            .await
+                            .ok()
+                            .and_then(|res| res.ok())
+                            .flatten();
+
+                            if let Some(record) = db_record {
                                 let safe_name = format!(
                                     "{}.txt",
                                     record.id.replace(
@@ -725,5 +735,72 @@ mod tests {
         assert!(!is_trusted_origin("http://attacker.com"));
         assert!(!is_trusted_origin("https://evil.org:1420"));
         assert!(!is_trusted_origin("http://localhost.attacker.com"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_wordlist_download_endpoint_10k_paths_and_fallback() {
+        let db_path =
+            std::env::temp_dir().join(format!("vuln_radar_server_test_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&db_path);
+        let db = Arc::new(Database::new(db_path.clone()).expect("Database::new should succeed"));
+
+        let paths: Vec<String> = (0..10_000).map(|i| format!("/path_{i:05}")).collect();
+        let wl = crate::models::WordlistRecord {
+            id: "custom_10k_http".to_string(),
+            name: "Custom 10k HTTP".to_string(),
+            category: "custom".to_string(),
+            description: "10,000 paths for HTTP download test".to_string(),
+            item_count: paths.len(),
+            paths,
+            is_custom: true,
+            created_at: "2026-12-25T00:00:00Z".to_string(),
+            updated_at: "2026-12-25T00:00:00Z".to_string(),
+        };
+        db.save_wordlist(&wl).expect("save_wordlist should succeed");
+
+        let port = start_wordlist_http_server(Arc::clone(&db)).await;
+        assert!(port > 0, "server should bind an ephemeral port");
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(format!(
+                "http://127.0.0.1:{port}/api/wordlist/download?id=custom_10k_http"
+            ))
+            .send()
+            .await
+            .expect("HTTP request should succeed");
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(
+            resp.headers()
+                .get("content-disposition")
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"custom_10k_http.txt\"")
+        );
+        assert!(resp.headers().contains_key("x-ratelimit-limit"));
+        assert!(resp.headers().contains_key("x-ratelimit-remaining"));
+        let body = resp.text().await.expect("read body");
+        assert_eq!(body.lines().count(), 10_000);
+
+        // Fallback for missing ID should return empty wordlist.txt with 200 OK
+        let fallback_resp = client
+            .get(format!(
+                "http://127.0.0.1:{port}/api/wordlist/download?id=nonexistent_id"
+            ))
+            .send()
+            .await
+            .expect("fallback HTTP request should succeed");
+        assert_eq!(fallback_resp.status().as_u16(), 200);
+        assert_eq!(
+            fallback_resp
+                .headers()
+                .get("content-disposition")
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"wordlist.txt\"")
+        );
+        assert_eq!(fallback_resp.text().await.expect("read fallback body"), "");
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
     }
 }
