@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import AccessibleCheckbox from "./AccessibleCheckbox.svelte";
   import type { PathProbeResult, WordlistRecord, DynamicWordlistParams } from "$lib/types";
   import FormField from "./ui/FormField.svelte";
   import IconButton from "./ui/IconButton.svelte";
@@ -474,7 +475,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <!-- Target Input Pill -->
       <div
-        class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[220px]"
+        class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[220px] focus-ring-within"
       >
         <FormField
           label="Target:"
@@ -486,7 +487,7 @@
               type="text"
               bind:value={targetUrl}
               placeholder="https://api.target.com"
-              class="bg-transparent font-mono text-xs text-on-surface outline-none w-full"
+              class="bg-transparent font-mono text-xs text-on-surface w-full"
             />
           {/snippet}
         </FormField>
@@ -500,7 +501,7 @@
 
       <!-- Wordlist Selector Dropdown -->
       <div
-        class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high max-w-full sm:max-w-xs"
+        class="h-9 flex items-center gap-2 bg-surface-container-lowest px-3 rounded border border-surface-container-high max-w-full sm:max-w-xs focus-ring-within"
       >
         <FormField
           label="Wordlist:"
@@ -511,7 +512,7 @@
               {id}
               bind:value={selectedPreset}
               onchange={handlePresetChange}
-              class="bg-transparent font-mono text-xs text-on-surface focus:outline-none cursor-pointer pr-2 py-0 border-0 truncate max-w-[170px] sm:max-w-[210px]"
+              class="bg-transparent font-mono text-xs text-on-surface cursor-pointer pr-2 py-0 border-0 truncate max-w-[170px] sm:max-w-[210px]"
             >
               <optgroup
                 label="Built-in Presets"
@@ -671,12 +672,12 @@
         >
           {#snippet children(id)}
             <div
-              class="bg-surface-container-lowest px-1.5 py-0.5 rounded border border-surface-container-high"
+              class="bg-surface-container-lowest px-1.5 py-0.5 rounded border border-surface-container-high focus-ring-within"
             >
               <select
                 {id}
                 bind:value={timeoutMs}
-                class="bg-transparent text-on-surface focus:outline-none cursor-pointer border-0 text-xs font-mono"
+                class="bg-transparent text-on-surface cursor-pointer border-0 text-xs font-mono"
               >
                 <option value={1000}>1000ms</option>
                 <option value={2500}>2500ms</option>
@@ -729,7 +730,7 @@
             {id}
             bind:value={rawPathsText}
             rows="6"
-            class="w-full bg-surface-container-low font-mono text-xs text-on-surface p-2.5 rounded border border-surface-container-high outline-none resize-y leading-relaxed"
+            class="w-full bg-surface-container-low font-mono text-xs text-on-surface p-2.5 rounded border border-surface-container-high resize-y leading-relaxed"
             placeholder="/.env&#10;/.git/config&#10;/admin"></textarea>
         {/snippet}
       </FormField>
@@ -822,7 +823,7 @@
 
       <!-- Search Query Input -->
       <div
-        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high min-w-[200px]"
+        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high min-w-[200px] focus-ring-within"
       >
         <Search class="w-3.5 h-3.5 text-outline" aria-hidden="true" />
         <FormField label="Filter discovered paths" visuallyHidden>
@@ -832,7 +833,7 @@
               type="text"
               bind:value={filterQuery}
               placeholder="Filter path, type..."
-              class="bg-transparent font-mono text-xs text-on-surface outline-none w-full placeholder:text-outline"
+              class="bg-transparent font-mono text-xs text-on-surface w-full placeholder:text-outline"
             />
           {/snippet}
         </FormField>
@@ -1108,7 +1109,7 @@
             type="text"
             bind:value={saveListName}
             placeholder="e.g. My Target API Routes"
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface outline-none"
+            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
           />
         </div>
 
@@ -1119,7 +1120,7 @@
           <select
             id="save-wordlist-category"
             bind:value={saveListCategory}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface outline-none cursor-pointer"
+            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface cursor-pointer"
           >
             <option value="custom">Custom</option>
             <option value="api">API Endpoints</option>
@@ -1184,7 +1185,7 @@
             id="gen-base-words"
             type="text"
             bind:value={genBaseWords}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface outline-none"
+            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
           />
         </div>
 
@@ -1196,7 +1197,7 @@
             id="gen-directories"
             type="text"
             bind:value={genDirs}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface outline-none"
+            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
           />
         </div>
 
@@ -1208,41 +1209,21 @@
             id="gen-extensions"
             type="text"
             bind:value={genExts}
-            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface outline-none"
+            class="w-full bg-surface-container-lowest p-2 rounded border border-surface-container-high text-on-surface"
           />
         </div>
 
         <div class="flex items-center gap-6 pt-1 text-xs font-mono">
-          <label
-            class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
-          >
-            <input type="checkbox" bind:checked={genDotfiles} class="sr-only" />
-            <div
-              class="w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors {genDotfiles
-                ? 'bg-primary border-primary text-on-primary'
-                : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
-            >
-              {#if genDotfiles}
-                <Check class="w-2.5 h-2.5 stroke-[3]" />
-              {/if}
-            </div>
-            <span>Include Dotfiles (e.g. .env, .git)</span>
-          </label>
-          <label
-            class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
-          >
-            <input type="checkbox" bind:checked={genBackups} class="sr-only" />
-            <div
-              class="w-3.5 h-3.5 rounded flex items-center justify-center border transition-colors {genBackups
-                ? 'bg-primary border-primary text-on-primary'
-                : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
-            >
-              {#if genBackups}
-                <Check class="w-2.5 h-2.5 stroke-[3]" />
-              {/if}
-            </div>
-            <span>Include Backups (.bak, .old)</span>
-          </label>
+          <AccessibleCheckbox
+            bind:checked={genDotfiles}
+            size="sm"
+            label="Include Dotfiles (e.g. .env, .git)"
+          />
+          <AccessibleCheckbox
+            bind:checked={genBackups}
+            size="sm"
+            label="Include Backups (.bak, .old)"
+          />
         </div>
       </div>
 

@@ -65,6 +65,7 @@
   let isSavingToDb = $state<boolean>(false);
   let isGenerating = $state<boolean>(false);
   let saveFeedbackMessage = $state<string | null>(null);
+  let fileInputEl = $state<HTMLInputElement | null>(null);
 
   // Dynamic Generator Form State
   let genBaseWords = $state<string>(
@@ -447,7 +448,7 @@
         <select
           id="wordlist-cat-select"
           bind:value={selectedCategory}
-          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] focus:outline-none cursor-pointer"
+          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] cursor-pointer"
         >
           <option value="all">ALL CATEGORIES ({wordlists.length})</option>
           <option value="paths">COMMON WEB PATHS</option>
@@ -471,7 +472,7 @@
           id="wordlist-preset-select"
           value={selectedPreset}
           onchange={(e) => handlePresetChange((e.target as HTMLSelectElement).value)}
-          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] focus:outline-none cursor-pointer"
+          class="w-full sm:w-auto appearance-none px-2.5 py-1.5 pr-7 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono focus:border-[var(--color-signal-red)] cursor-pointer"
         >
           {#each WORDLIST_PRESETS as preset}
             <option value={preset.id}>{preset.name.toUpperCase()}</option>
@@ -525,7 +526,7 @@
               type="text"
               bind:value={searchQuery}
               placeholder="Search wordlists by name, keyword, or path (e.g., .env, /admin)..."
-              class="w-full pl-9 pr-3 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-signal-red)] focus:outline-none"
+              class="w-full pl-9 pr-3 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[var(--color-text-headline)] font-mono placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-signal-red)]"
             />
           {/snippet}
         </FormField>
@@ -549,15 +550,25 @@
           <span>GENERATOR</span>
         </button>
 
-        <!-- Hidden file input for .txt file -->
-        <label
+        <!-- Keyboard-accessible trigger for .txt file import -->
+        <input
+          bind:this={fileInputEl}
+          type="file"
+          accept=".txt"
+          onchange={handleFileUpload}
+          class="hidden"
+          tabindex="-1"
+          aria-hidden="true"
+        />
+        <button
+          type="button"
+          onclick={() => fileInputEl?.click()}
           class="px-2.5 py-1.5 text-xs font-bold uppercase bg-[var(--color-canvas)] hover:bg-[var(--color-surface-hover)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] flex items-center gap-1.5 transition-colors cursor-pointer"
           title="Import wordlist from .txt file on filesystem"
         >
           <Upload class="w-3 h-3 text-[var(--color-signal-red)]" />
           <span>LOAD .TXT</span>
-          <input type="file" accept=".txt" onchange={handleFileUpload} class="hidden" />
-        </label>
+        </button>
 
         <button
           type="button"
@@ -621,7 +632,7 @@
             id="gen-keywords"
             type="text"
             bind:value={genBaseWords}
-            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500 focus:outline-none"
+            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500"
           />
         </div>
 
@@ -636,7 +647,7 @@
             id="gen-directories"
             type="text"
             bind:value={genDirectories}
-            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500 focus:outline-none"
+            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500"
           />
         </div>
 
@@ -651,7 +662,7 @@
             id="gen-extensions"
             type="text"
             bind:value={genExtensions}
-            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500 focus:outline-none"
+            class="w-full px-2.5 py-1.5 text-xs bg-[var(--color-canvas)] border border-[var(--color-hairline)] font-mono text-[var(--color-text-headline)] focus:border-amber-500"
           />
         </div>
       </div>
@@ -801,7 +812,7 @@
             oninput={handleCustomTextChange}
             rows={5}
             placeholder="/internal-dashboard&#10;/backup/db_2026.sql&#10;/auth/v2/keys&#10;/.private.key"
-            class="w-full p-2.5 text-xs font-mono bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] rounded-none focus:border-[var(--color-signal-red)] focus:outline-none"
+            class="w-full p-2.5 text-xs font-mono bg-[var(--color-canvas)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] rounded-none focus:border-[var(--color-signal-red)]"
           ></textarea>
         {/snippet}
       </FormField>
@@ -818,7 +829,7 @@
                 type="text"
                 bind:value={customSaveName}
                 placeholder="Wordlist Title (e.g. Corporate Admin Endpoints)..."
-                class="px-2.5 py-1 text-xs bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] font-mono flex-1 focus:outline-none focus:border-[var(--color-signal-red)]"
+                class="px-2.5 py-1 text-xs bg-[var(--color-surface)] border border-[var(--color-hairline)] text-[var(--color-text-headline)] font-mono flex-1 focus:border-[var(--color-signal-red)]"
               />
             {/snippet}
           </FormField>

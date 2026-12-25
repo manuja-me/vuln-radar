@@ -42,6 +42,9 @@ jobs:
       - name: Run Prettier format check
         run: npm run format:check
 
+      - name: Validate GitHub Actions workflows
+        run: python3 .github/scripts/check_workflows.py
+
       - name: Build frontend
         run: npm run build
 

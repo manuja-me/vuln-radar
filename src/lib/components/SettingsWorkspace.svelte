@@ -443,7 +443,7 @@
                           type="text"
                           bind:value={row.key}
                           placeholder="Header Name (e.g. Authorization, X-API-Key)"
-                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
+                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
                         />
                       {/snippet}
                     </FormField>
@@ -454,7 +454,7 @@
                           type="text"
                           bind:value={row.value}
                           placeholder="Value (e.g. Bearer eyJhbGciOi...)"
-                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
+                          class="flex-1 h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
                         />
                       {/snippet}
                     </FormField>
@@ -484,7 +484,7 @@
                 type="text"
                 bind:value={userAgentInput}
                 placeholder="Default: VulnRadar/1.x (+https://github.com/manuja-me/vuln-radar)"
-                class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline outline-none"
+                class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface placeholder:text-outline focus:border-outline"
               />
             </div>
 
@@ -503,7 +503,7 @@
                   min="3"
                   max="60"
                   bind:value={timeoutSeconds}
-                  class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
+                  class="w-full h-9 px-3 text-xs bg-surface-container rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
                 />
               </div>
 
@@ -514,7 +514,7 @@
                   <input
                     type="checkbox"
                     bind:checked={includeSubdomains}
-                    class="rounded text-primary focus:ring-0 cursor-pointer"
+                    class="rounded text-primary cursor-pointer"
                   />
                   <span class="text-xs font-mono font-bold uppercase text-on-surface">
                     Audit Related Subdomains
@@ -543,7 +543,7 @@
                 <input
                   type="checkbox"
                   bind:checked={enablePortScan}
-                  class="rounded text-primary focus:ring-0 cursor-pointer"
+                  class="rounded text-primary cursor-pointer"
                 />
                 <div>
                   <span class="text-xs font-mono font-bold uppercase text-on-surface">
@@ -592,7 +592,7 @@
                         type="text"
                         bind:value={customPortsInput}
                         placeholder="e.g. 21, 22, 80, 443, 3000-3005, 8080"
-                        class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
+                        class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
                       />
                     </div>
                   {/if}
@@ -652,7 +652,7 @@
                       type="text"
                       bind:value={newWatchdogUrl}
                       placeholder="https://app.example.com"
-                      class="flex-1 h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
+                      class="flex-1 h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
                     />
                   {/snippet}
                 </FormField>
@@ -661,7 +661,7 @@
                     <select
                       {id}
                       bind:value={selectedInterval}
-                      class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none cursor-pointer"
+                      class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline cursor-pointer"
                     >
                       <option value={1}>Every 1 Hour</option>
                       <option value={6}>Every 6 Hours</option>
