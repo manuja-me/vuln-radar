@@ -4,6 +4,7 @@ pub mod dns;
 pub mod endpoints;
 pub mod headers;
 pub mod heuristics;
+pub mod http;
 pub mod leaks;
 pub mod ports;
 pub mod rce;
@@ -11,17 +12,132 @@ pub mod subdomains;
 
 use crate::models::{Finding, ScanOptions, ScanProgressEvent, ScanReport, Severity};
 use chrono::Utc;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use reqwest::Client;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION};
+use reqwest::{Client, Response};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 pub const SCAN_CANCELLED_ERR: &str = "Scan cancelled by user.";
 pub type ProgressCallback = Arc<dyn Fn(ScanProgressEvent) + Send + Sync>;
+const MAX_REDIRECTS: usize = 5;
 static SCAN_ID_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn is_same_origin(a: &Url, b: &Url) -> bool {
+    a.origin().is_tuple() && a.origin() == b.origin()
+}
+
+/// HTTP client wrapper that scopes user-supplied custom headers strictly to the target origin,
+/// preserving them across same-origin redirects and stripping them on any cross-origin redirect
+/// or scheme downgrade.
+#[derive(Clone)]
+pub struct ScopedHttpClient {
+    client: Client,
+    target_origin: Url,
+    custom_headers: HeaderMap,
+    initial_is_public: bool,
+    user_agent: Option<String>,
+    default_timeout: Duration,
+}
+
+impl ScopedHttpClient {
+    pub fn new(client: Client, target_origin: Url, custom_headers: HeaderMap) -> Self {
+        Self {
+            client,
+            target_origin,
+            custom_headers,
+            initial_is_public: false,
+            user_agent: None,
+            default_timeout: Duration::from_secs(10),
+        }
+    }
+
+    pub fn with_public_origin(mut self, is_public: bool) -> Self {
+        self.initial_is_public = is_public;
+        self
+    }
+
+    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        self.user_agent = user_agent;
+        self
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.default_timeout = timeout;
+        self
+    }
+
+    pub fn with_target_origin(&self, target_origin: Url) -> Self {
+        Self {
+            client: self.client.clone(),
+            target_origin,
+            custom_headers: self.custom_headers.clone(),
+            initial_is_public: self.initial_is_public,
+            user_agent: self.user_agent.clone(),
+            default_timeout: self.default_timeout,
+        }
+    }
+
+    pub async fn get(
+        &self,
+        url: &Url,
+        timeout: Option<Duration>,
+    ) -> Result<Response, reqwest::Error> {
+        let mut current_url = url.clone();
+        let mut current_client = self.client.clone();
+        let mut allow_custom_headers = is_same_origin(&current_url, &self.target_origin);
+        let hop_timeout = timeout.unwrap_or(self.default_timeout);
+
+        for hops in 0..=MAX_REDIRECTS {
+            let mut req = current_client.get(current_url.as_str());
+            if let Some(t) = timeout {
+                req = req.timeout(t);
+            }
+            if allow_custom_headers && !self.custom_headers.is_empty() {
+                req = req.headers(self.custom_headers.clone());
+            }
+
+            let resp = req.send().await?;
+
+            if hops < MAX_REDIRECTS && matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            {
+                if let Some(loc_str) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
+                    if let Ok(next_url) = current_url.join(loc_str.trim()) {
+                        if let Ok(sanitized_next) = crate::server::sanitize_url(next_url.as_str()) {
+                            if let Ok(hop_target) = crate::ssrf::resolve_and_validate_target(
+                                &sanitized_next,
+                                self.initial_is_public,
+                            )
+                            .await
+                            {
+                                if let Ok(hop_client) = crate::ssrf::build_pinned_client(
+                                    &hop_target,
+                                    hop_timeout,
+                                    self.user_agent.as_deref(),
+                                    None,
+                                    true,
+                                ) {
+                                    allow_custom_headers = allow_custom_headers
+                                        && is_same_origin(&sanitized_next, &self.target_origin);
+                                    current_url = sanitized_next;
+                                    current_client = hop_client;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return Ok(resp);
+        }
+
+        unreachable!("redirect loop always returns within 0..=MAX_REDIRECTS")
+    }
+}
 
 fn is_local_or_private(host: &str) -> bool {
     let h = host.to_lowercase();
@@ -187,26 +303,28 @@ pub async fn run_scan_with_progress(
     let is_https = parsed_url.scheme() == "https";
     let domain = parsed_url.host_str().unwrap_or_default().to_string();
 
-    // Target-pinned client with Policy::none() for same-origin endpoint/RCE probes.
-    // Sensitive headers are already stripped in `effective_headers` if the initial request redirected cross-origin.
-    let target_client = crate::ssrf::build_pinned_client(
+    // Target-pinned client with Policy::none() and no default_headers; custom headers are
+    // attached per-request via ScopedHttpClient only when same-origin to prevent leakage.
+    let pinned_client = crate::ssrf::build_pinned_client(
         &validated.final_target,
         timeout,
         Some(&user_agent_str),
-        Some(validated.effective_headers),
+        None,
         true,
     )
     .map_err(|e| e.to_string())?;
 
-    // Separate recon client without user custom headers (prevents credential leakage to third-party APIs).
-    let recon_client = Client::builder()
-        .timeout(timeout)
-        .user_agent(user_agent_str)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| format!("Failed to initialize recon HTTP client: {}", e))?;
+    let scoped_headers = if validated.origin_changed {
+        HeaderMap::new()
+    } else {
+        validated.effective_headers
+    };
+    let target_client = ScopedHttpClient::new(pinned_client, parsed_url.clone(), scoped_headers)
+        .with_public_origin(validated.final_target.is_public)
+        .with_user_agent(Some(user_agent_str.clone()))
+        .with_timeout(timeout);
 
-    let mut response = validated.response;
+    let response = validated.response;
 
     let duration_ms = start_time.elapsed().as_millis() as u64;
     let status_code = response.status().as_u16();
@@ -228,31 +346,20 @@ pub async fn run_scan_with_progress(
         .collect();
 
     // Protect against OOM / decompression bombs (Cap HTML body parsing to 5MB, hard stream cap at 10MB)
-    let content_len = response.content_length().unwrap_or(0);
-    if content_len > 10 * 1024 * 1024 {
-        return Err("Target response payload exceeds safe 10MB limit.".to_string());
-    }
-
-    let mut body_bytes = Vec::new();
-    let max_bytes = 10 * 1024 * 1024;
-    loop {
-        let next_chunk = tokio::select! {
-            _ = cancel_token.cancelled() => return Err(SCAN_CANCELLED_ERR.to_string()),
-            chunk = response.chunk() => chunk,
-        };
-        match next_chunk {
-            Ok(Some(chunk)) => {
-                if body_bytes.len() + chunk.len() > max_bytes {
-                    let remaining = max_bytes.saturating_sub(body_bytes.len());
-                    body_bytes.extend_from_slice(&chunk[..remaining]);
-                    break;
-                }
-                body_bytes.extend_from_slice(&chunk);
-            }
-            _ => break,
+    const MAX_MAIN_PAGE_BYTES: usize = 10 * 1024 * 1024;
+    const MAX_HTML_PARSE_BYTES: usize = 5 * 1024 * 1024;
+    let body_res = tokio::select! {
+        _ = cancel_token.cancelled() => return Err(SCAN_CANCELLED_ERR.to_string()),
+        res = http::read_bounded_bytes(response, MAX_MAIN_PAGE_BYTES) => res,
+    };
+    let body_bytes = match body_res {
+        Ok(bytes) => bytes,
+        Err(http::BoundedReadError::ContentLengthExceeded { .. }) => {
+            return Err("Target response payload exceeds safe 10MB limit.".to_string());
         }
-    }
-    let capped_bytes = &body_bytes[..body_bytes.len().min(5 * 1024 * 1024)];
+        Err(_) => Vec::new(),
+    };
+    let capped_bytes = &body_bytes[..body_bytes.len().min(MAX_HTML_PARSE_BYTES)];
     let html_body = String::from_utf8_lossy(capped_bytes).to_string();
 
     // Baseline signature entropy evaluation for anomaly classification
@@ -368,7 +475,7 @@ pub async fn run_scan_with_progress(
 
     let subdomains_fut = async {
         if opts.include_subdomains.unwrap_or(true) && !domain.is_empty() && !is_private {
-            subdomains::discover_subdomains(&recon_client, &domain).await
+            subdomains::discover_subdomains(&domain).await
         } else {
             Vec::new()
         }
@@ -382,7 +489,7 @@ pub async fn run_scan_with_progress(
                 "Auditing DNS & DoH anti-spoof posture...",
                 false,
             );
-            let res = dns::audit_dns_and_email_security(&recon_client, &domain).await;
+            let res = dns::audit_dns_and_email_security(&domain).await;
             emit_progress(
                 "dns",
                 "completed",
@@ -467,43 +574,24 @@ pub async fn run_scan_with_progress(
     all_findings.extend(rce_findings);
 
     // 6. Calculate Metrics & Security Score
-    let mut critical_count = 0;
-    let mut high_count = 0;
-    let mut medium_count = 0;
-    let mut low_count = 0;
-    let mut info_count = 0;
-    let mut score_deductions = 0u32;
-
-    for finding in &all_findings {
-        score_deductions += finding.severity.deduction();
-        match finding.severity {
-            Severity::Critical => critical_count += 1,
-            Severity::High => high_count += 1,
-            Severity::Medium => medium_count += 1,
-            Severity::Low => low_count += 1,
-            Severity::Info => info_count += 1,
-        }
-    }
-
-    let security_score = 100u32.saturating_sub(score_deductions);
-    let total_findings = all_findings.len();
     let scan_seq = SCAN_ID_SEQ.fetch_add(1, Ordering::Relaxed);
     let scan_id = format!("scan_{}_{}", Utc::now().timestamp_millis(), scan_seq);
     let port_report_opt = port_scan_enabled.then_some(port_report);
 
-    Ok(ScanReport {
+    let mut report = ScanReport {
         id: scan_id,
         target_url: parsed_url.to_string(),
         scanned_at: Utc::now().to_rfc3339(),
         status_code,
         response_time_ms: duration_ms,
-        security_score,
-        total_findings,
-        critical_count,
-        high_count,
-        medium_count,
-        low_count,
-        info_count,
+        security_score: 100,
+        total_findings: 0,
+        critical_count: 0,
+        high_count: 0,
+        medium_count: 0,
+        low_count: 0,
+        info_count: 0,
+        suppressed_count: 0,
         findings: all_findings,
         server_info,
         technologies_detected: detected_tech,
@@ -512,14 +600,16 @@ pub async fn run_scan_with_progress(
         dns_security: Some(dns_report),
         endpoint_report: Some(endpoint_report),
         port_report: port_report_opt,
-    })
+    };
+
+    crate::triage::recalculate_report_metrics(&mut report);
+    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use reqwest::header::{HeaderMap, HeaderValue};
-    use url::Url;
 
     #[test]
     fn test_missing_security_headers() {
@@ -585,6 +675,289 @@ mod tests {
         let ids: Vec<String> = findings.into_iter().map(|f| f.id).collect();
         assert!(ids.contains(&"rce-cve-2021-41773-apache".to_string()));
         assert!(ids.contains(&"rce-php-8-1-0-dev-backdoor".to_string()));
+    }
+
+    #[test]
+    fn test_is_same_origin_enforces_scheme_host_port() {
+        let target = Url::parse("https://example.com/login").unwrap();
+        assert!(is_same_origin(
+            &Url::parse("https://example.com/dashboard").unwrap(),
+            &target
+        ));
+        assert!(is_same_origin(
+            &Url::parse("https://example.com:443/api").unwrap(),
+            &target
+        ));
+        // Scheme downgrade https -> http must be treated as cross-origin
+        assert!(!is_same_origin(
+            &Url::parse("http://example.com/dashboard").unwrap(),
+            &target
+        ));
+        // Different host must be cross-origin
+        assert!(!is_same_origin(
+            &Url::parse("https://api.example.com/dashboard").unwrap(),
+            &target
+        ));
+        // Different port must be cross-origin
+        assert!(!is_same_origin(
+            &Url::parse("https://example.com:8443/dashboard").unwrap(),
+            &target
+        ));
+    }
+
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 4096];
+        let mut raw = Vec::new();
+        while let Ok(n) = socket.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&raw).to_string()
+    }
+
+    #[tokio::test]
+    async fn test_scoped_client_preserves_headers_on_same_origin_and_redirect() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_clone = captured.clone();
+
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    let req = read_http_request(&mut socket).await;
+                    let is_login = req.starts_with("GET /login ");
+                    captured_clone.lock().unwrap().push(req);
+
+                    let response = if is_login {
+                        "HTTP/1.1 302 Found\r\nLocation: /dashboard\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    } else {
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+                    };
+                    let _ = socket.write_all(response.as_bytes()).await;
+                }
+            }
+        });
+
+        let target_url = Url::parse(&format!("http://{}/login", addr)).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("authorization"),
+            HeaderValue::from_static("Bearer secret-token"),
+        );
+        headers.insert(
+            HeaderName::from_static("x-api-key"),
+            HeaderValue::from_static("api-key-123"),
+        );
+
+        let raw_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let scoped = ScopedHttpClient::new(raw_client, target_url.clone(), headers);
+
+        let resp = scoped
+            .get(&target_url, Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.url().path(), "/dashboard");
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        for req in reqs.iter() {
+            let lower = req.to_lowercase();
+            assert!(lower.contains("authorization: bearer secret-token"));
+            assert!(lower.contains("x-api-key: api-key-123"));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_scoped_client_drops_custom_headers_on_cross_origin_redirect() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        // Server B: different port => different origin
+        let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let captured_b = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_b_clone = captured_b.clone();
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener_b.accept().await {
+                let req = read_http_request(&mut socket).await;
+                captured_b_clone.lock().unwrap().push(req);
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nthirdpart";
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        // Server A: target origin, redirects to Server B
+        let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let captured_a = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_a_clone = captured_a.clone();
+        let redirect_target = format!("http://{}/capture", addr_b);
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener_a.accept().await {
+                let req = read_http_request(&mut socket).await;
+                captured_a_clone.lock().unwrap().push(req);
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    redirect_target
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let target_url = Url::parse(&format!("http://{}/start", addr_a)).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("authorization"),
+            HeaderValue::from_static("Bearer secret-token"),
+        );
+        headers.insert(
+            HeaderName::from_static("x-api-key"),
+            HeaderValue::from_static("api-key-123"),
+        );
+
+        let raw_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let scoped = ScopedHttpClient::new(raw_client, target_url.clone(), headers);
+
+        let resp = scoped
+            .get(&target_url, Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.url().as_str(), format!("http://{}/capture", addr_b));
+
+        // Origin A received custom headers
+        let reqs_a = captured_a.lock().unwrap();
+        assert_eq!(reqs_a.len(), 1);
+        let lower_a = reqs_a[0].to_lowercase();
+        assert!(lower_a.contains("authorization: bearer secret-token"));
+        assert!(lower_a.contains("x-api-key: api-key-123"));
+
+        // Cross-origin Server B must NOT receive any custom headers
+        let reqs_b = captured_b.lock().unwrap();
+        assert_eq!(reqs_b.len(), 1);
+        let lower_b = reqs_b[0].to_lowercase();
+        assert!(!lower_b.contains("authorization:"));
+        assert!(!lower_b.contains("x-api-key:"));
+        assert!(!lower_b.contains("secret-token"));
+        assert!(!lower_b.contains("api-key-123"));
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_scopes_custom_headers_to_target_origin() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        // Cross-origin server B that receives a redirect from /robots.txt
+        let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let captured_b = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_b_clone = captured_b.clone();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener_b.accept().await {
+                let req = read_http_request(&mut socket).await;
+                captured_b_clone.lock().unwrap().push(req);
+                let body = "User-agent: *\nDisallow: /private\n";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        // Target server A
+        let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let captured_root = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_root_clone = captured_root.clone();
+        let redirect_b = format!("http://{}/robots.txt", addr_b);
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener_a.accept().await {
+                let req = read_http_request(&mut socket).await;
+                let first_line = req.lines().next().unwrap_or("");
+                let response = if first_line.starts_with("GET / ") {
+                    captured_root_clone.lock().unwrap().push(req);
+                    let body = "<html><head><title>Target</title></head><body>ok</body></html>";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                } else if first_line.starts_with("GET /robots.txt ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        redirect_b
+                    )
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let custom_headers = vec![
+            (
+                "Authorization".to_string(),
+                "Bearer scan-secret-jwt".to_string(),
+            ),
+            ("X-API-Key".to_string(), "scan-api-key-999".to_string()),
+        ];
+
+        let opts = ScanOptions {
+            custom_headers: Some(custom_headers),
+            enable_port_scan: Some(false),
+            include_subdomains: Some(false),
+            timeout_seconds: Some(5),
+            ..Default::default()
+        };
+
+        let target = format!("http://{}/", addr_a);
+        let report = run_scan(&target, Some(opts)).await.unwrap();
+        assert_eq!(report.status_code, 200);
+
+        // Same-origin target received custom headers
+        let root_reqs = captured_root.lock().unwrap();
+        assert_eq!(root_reqs.len(), 1);
+        let lower_root = root_reqs[0].to_lowercase();
+        assert!(lower_root.contains("authorization: bearer scan-secret-jwt"));
+        assert!(lower_root.contains("x-api-key: scan-api-key-999"));
+
+        // Cross-origin redirect target from /robots.txt received NO custom headers
+        let b_reqs = captured_b.lock().unwrap();
+        assert!(!b_reqs.is_empty());
+        for req in b_reqs.iter() {
+            let lower = req.to_lowercase();
+            assert!(!lower.contains("authorization:"));
+            assert!(!lower.contains("x-api-key:"));
+            assert!(!lower.contains("scan-secret-jwt"));
+            assert!(!lower.contains("scan-api-key-999"));
+        }
     }
 
     #[tokio::test]
@@ -791,5 +1164,68 @@ mod tests {
             .await
             .expect("Explicit loopback scan should succeed without regression");
         assert_eq!(report.status_code, 200);
+    }
+
+    #[tokio::test]
+    async fn test_scoped_client_blocks_public_to_private_redirect_hop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let hits_b = Arc::new(AtomicUsize::new(0));
+        let hits_b_clone = hits_b.clone();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener_b.accept().await {
+                hits_b_clone.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecret")
+                    .await;
+            }
+        });
+
+        let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let redirect_target = format!("http://{}/secret", addr_b);
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener_a.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\n\r\n",
+                    redirect_target
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let target_url = Url::parse(&format!("http://{}/start", addr_a)).unwrap();
+        let raw_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let scoped = ScopedHttpClient::new(raw_client, target_url.clone(), HeaderMap::new())
+            .with_public_origin(true);
+
+        let resp = scoped
+            .get(&target_url, Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status().as_u16(),
+            302,
+            "Blocked public->loopback redirect must not be followed"
+        );
+        assert_eq!(
+            hits_b.load(Ordering::SeqCst),
+            0,
+            "Loopback redirect target must never be contacted"
+        );
     }
 }

@@ -12,6 +12,7 @@
     Terminal,
     Printer,
   } from "lucide-svelte";
+  import ModalDialog from "./ModalDialog.svelte";
 
   let {
     isOpen = false,
@@ -84,6 +85,8 @@
       "ID",
       "Title",
       "Severity",
+      "Triage Status",
+      "Analyst Note",
       "Category",
       "OWASP Category",
       "CVE",
@@ -97,6 +100,8 @@
         escapeCsv(f.id),
         escapeCsv(f.title),
         escapeCsv(f.severity.toUpperCase()),
+        escapeCsv((f.triage_status || "open").toUpperCase()),
+        escapeCsv(f.triage_note || ""),
         escapeCsv(f.category),
         escapeCsv(f.owasp_category),
         escapeCsv(f.cve_id || "N/A"),
@@ -193,19 +198,13 @@
   }
 </script>
 
-{#if isOpen && report}
-  <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 animate-fade-in"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) onClose();
-    }}
-    onkeydown={(e) => {
-      if (e.key === "Escape") onClose();
-    }}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
+<ModalDialog
+  open={isOpen && !!report}
+  {onClose}
+  labelledBy="export-modal-title"
+  dialogClass="animate-fade-in"
+>
+  {#if report}
     <div
       class="bg-[var(--color-surface)] border border-[var(--color-hairline)] rounded-none w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-[var(--color-text-body)]"
     >
@@ -221,6 +220,7 @@
           </div>
           <div>
             <h2
+              id="export-modal-title"
               class="text-xs font-black text-[var(--color-text-headline)] font-mono uppercase tracking-tight"
             >
               Export & Share Security Report
@@ -373,5 +373,5 @@
         </div>
       </div>
     </div>
-  </div>
-{/if}
+  {/if}
+</ModalDialog>

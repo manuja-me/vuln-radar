@@ -229,7 +229,7 @@ const SCENARIOS = [
     slug: "shortcuts-modal",
     prepare: async (page) => {
       await page.getByRole("button", { name: /\? Help/i }).click();
-      await page.locator('[role="dialog"]').waitFor({ state: "visible" });
+      await page.getByRole("dialog").waitFor({ state: "visible" });
     },
     cleanup: async (page) => {
       await page.getByRole("button", { name: "Close keyboard shortcuts dialog" }).click();

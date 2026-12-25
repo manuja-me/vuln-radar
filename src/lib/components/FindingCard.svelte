@@ -1,13 +1,101 @@
 <script lang="ts">
-  import { CATEGORY_LABELS, type Finding } from "$lib/types";
+  import {
+    CATEGORY_LABELS,
+    TRIAGE_STATUS_LABELS,
+    isSuppressedStatus,
+    type Finding,
+    type TriageChangePayload,
+    type TriageRule,
+    type TriageStatus,
+  } from "$lib/types";
   import SeverityBadge from "./SeverityBadge.svelte";
-  import { ChevronDown, ChevronUp, Sparkles, Copy, Check } from "lucide-svelte";
+  import {
+    ChevronDown,
+    ChevronUp,
+    Sparkles,
+    Copy,
+    Check,
+    EyeOff,
+    Globe,
+    Server,
+    MessageSquare,
+    RotateCcw,
+    Save,
+  } from "lucide-svelte";
 
-  let { finding, targetUrl = "" }: { finding: Finding; targetUrl?: string } = $props();
+  let {
+    finding,
+    targetUrl = "",
+    matchedRule = null,
+    onTriageChange,
+  }: {
+    finding: Finding;
+    targetUrl?: string;
+    matchedRule?: TriageRule | null;
+    onTriageChange?: (payload: TriageChangePayload) => Promise<void> | void;
+  } = $props();
+
   let expanded = $state(false);
   let copiedCurl = $state(false);
   let copiedRemediationText = $state(false);
   let copiedAiPrompt = $state(false);
+
+  let selectedStatus = $state<TriageStatus>("open");
+  let selectedScope = $state<"host" | "global">("host");
+  let noteInput = $state("");
+  let isSavingTriage = $state(false);
+
+  $effect(() => {
+    selectedStatus = finding.triage_status ?? "open";
+    noteInput = finding.triage_note ?? "";
+    selectedScope = matchedRule?.host_scope === "*" ? "global" : "host";
+  });
+
+  const currentStatus = $derived<TriageStatus>(finding.triage_status ?? "open");
+  const suppressed = $derived(isSuppressedStatus(currentStatus));
+
+  const normalizedHostLabel = $derived.by(() => {
+    const raw = targetUrl?.trim();
+    if (!raw) return "this host";
+    try {
+      const parsed = new URL(raw.includes("://") ? raw : `https://${raw}`);
+      const port =
+        parsed.port && parsed.port !== "80" && parsed.port !== "443" ? `:${parsed.port}` : "";
+      return `${parsed.hostname.toLowerCase()}${port}`;
+    } catch {
+      return raw.replace(/^https?:\/\//i, "").split("/")[0] || "this host";
+    }
+  });
+
+  const triageStatusOptions: { value: TriageStatus; label: string }[] = [
+    { value: "open", label: "Open" },
+    { value: "confirmed", label: "Confirmed" },
+    { value: "false_positive", label: "False Positive" },
+    { value: "accepted_risk", label: "Accepted Risk" },
+  ];
+
+  const triageBadgeStyles: Record<TriageStatus, string> = {
+    open: "",
+    confirmed: "bg-secondary/15 text-secondary border-secondary/40",
+    false_positive: "bg-surface-container-highest text-on-surface-variant border-outline/40",
+    accepted_risk: "bg-primary/15 text-primary border-primary/40",
+  };
+
+  async function handleSaveTriage(e: MouseEvent) {
+    e.stopPropagation();
+    if (!onTriageChange || isSavingTriage) return;
+    isSavingTriage = true;
+    try {
+      await onTriageChange({
+        findingId: finding.id,
+        status: selectedStatus,
+        scope: selectedScope,
+        note: noteInput.trim(),
+      });
+    } finally {
+      isSavingTriage = false;
+    }
+  }
 
   const sanitizedTargetUrl = $derived.by(() => {
     const raw = targetUrl?.trim() || "https://target.endpoint";
@@ -66,9 +154,10 @@
 </script>
 
 <article
-  class="bg-surface-container-low border border-surface-container-high border-l-4 {severityBorders[
-    finding.severity
-  ] || 'border-l-surface-container-high'} rounded-lg transition-colors overflow-hidden shadow-2xs"
+  class="bg-surface-container-low border border-surface-container-high border-l-4 {suppressed
+    ? 'border-l-outline opacity-80'
+    : severityBorders[finding.severity] ||
+      'border-l-surface-container-high'} rounded-lg transition-colors overflow-hidden shadow-2xs"
 >
   <!-- Card Header Row -->
   <button
@@ -78,9 +167,34 @@
   >
     <div class="flex items-center gap-2.5 min-w-0 flex-1">
       <SeverityBadge severity={finding.severity} />
-      <span class="font-bold text-on-surface text-xs md:text-sm font-mono tracking-tight truncate">
+      <span
+        class="font-bold text-xs md:text-sm font-mono tracking-tight truncate {suppressed
+          ? 'text-on-surface-variant line-through decoration-outline/60'
+          : 'text-on-surface'}"
+      >
         {finding.title}
       </span>
+      {#if currentStatus !== "open"}
+        <span
+          class="px-2 py-0.5 text-[10px] font-mono font-bold border rounded uppercase shrink-0 inline-flex items-center gap-1 {triageBadgeStyles[
+            currentStatus
+          ]}"
+        >
+          {#if suppressed}
+            <EyeOff class="w-2.5 h-2.5" />
+          {/if}
+          <span>{TRIAGE_STATUS_LABELS[currentStatus]}</span>
+        </span>
+      {/if}
+      {#if finding.triage_note}
+        <span
+          class="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono text-outline bg-surface-container-lowest border border-surface-container-high rounded truncate max-w-[200px]"
+          title={finding.triage_note}
+        >
+          <MessageSquare class="w-2.5 h-2.5 shrink-0" />
+          <span class="truncate">{finding.triage_note}</span>
+        </span>
+      {/if}
       {#if finding.cve_id}
         <span
           class="px-2 py-0.5 text-[10px] font-mono font-bold bg-secondary/10 text-secondary border border-secondary/30 rounded uppercase shrink-0"
@@ -119,6 +233,109 @@
     <div
       class="p-4 sm:p-5 border-t border-surface-container-high space-y-4 bg-surface-container-lowest"
     >
+      {#if onTriageChange}
+        <!-- Inline Triage & Suppression Rule Controls -->
+        <div
+          class="bg-surface-container-low border border-surface-container-high rounded-lg p-3.5 space-y-3 font-mono text-xs"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-outline">
+                Triage Status
+              </span>
+              <span
+                class="text-[10px] text-outline/80 bg-surface-container-lowest px-1.5 py-0.5 rounded border border-surface-container-high"
+              >
+                Rule ID: {finding.id}
+              </span>
+            </div>
+
+            <!-- Explicit Scope Toggle -->
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] uppercase tracking-wider text-outline">Scope:</span>
+              <button
+                type="button"
+                onclick={() => (selectedScope = "host")}
+                class="px-2 py-1 rounded text-[10px] font-bold uppercase inline-flex items-center gap-1 border transition-colors cursor-pointer {selectedScope ===
+                'host'
+                  ? 'bg-surface-container-highest text-on-surface border-outline/50'
+                  : 'bg-surface-container-lowest text-outline border-surface-container-high hover:text-on-surface'}"
+                title="Apply rule only to {normalizedHostLabel}"
+              >
+                <Server class="w-2.5 h-2.5" />
+                <span>This Host ({normalizedHostLabel})</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => (selectedScope = "global")}
+                class="px-2 py-1 rounded text-[10px] font-bold uppercase inline-flex items-center gap-1 border transition-colors cursor-pointer {selectedScope ===
+                'global'
+                  ? 'bg-primary/15 text-primary border-primary/40'
+                  : 'bg-surface-container-lowest text-outline border-surface-container-high hover:text-on-surface'}"
+                title="Explicitly apply rule across all scanned hosts (*)"
+              >
+                <Globe class="w-2.5 h-2.5" />
+                <span>All Hosts (*)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Status Selector Pills -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#each triageStatusOptions as opt}
+              <button
+                type="button"
+                onclick={() => (selectedStatus = opt.value)}
+                class="px-2.5 py-1.5 rounded text-[11px] font-bold uppercase border transition-colors cursor-pointer {selectedStatus ===
+                opt.value
+                  ? opt.value === 'false_positive' || opt.value === 'accepted_risk'
+                    ? 'bg-primary text-on-primary border-primary'
+                    : opt.value === 'confirmed'
+                      ? 'bg-secondary text-surface-container-lowest border-secondary'
+                      : 'bg-on-surface text-surface-container-lowest border-on-surface'
+                  : 'bg-surface-container-lowest text-on-surface-variant border-surface-container-high hover:border-outline'}"
+              >
+                {opt.label}
+              </button>
+            {/each}
+          </div>
+
+          <!-- Analyst Note + Save Row -->
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input
+              type="text"
+              bind:value={noteInput}
+              placeholder="Add analyst note or suppression reason (optional)..."
+              class="flex-1 h-8.5 px-3 rounded bg-surface-container-lowest border border-surface-container-high focus:border-outline outline-none text-xs text-on-surface placeholder:text-outline font-sans"
+            />
+            <button
+              type="button"
+              disabled={isSavingTriage}
+              onclick={handleSaveTriage}
+              class="h-8.5 px-3.5 rounded font-mono text-[11px] font-bold uppercase inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 shrink-0 {selectedStatus ===
+              'open'
+                ? 'bg-surface-container-highest hover:bg-surface-container text-on-surface border border-outline/40'
+                : 'bg-on-surface hover:bg-surface-bright text-surface-container-lowest hover:text-on-surface'}"
+            >
+              {#if selectedStatus === "open"}
+                <RotateCcw class="w-3 h-3" />
+                <span>{isSavingTriage ? "Updating..." : "Restore Open"}</span>
+              {:else}
+                <Save class="w-3 h-3" />
+                <span>{isSavingTriage ? "Saving..." : "Save Rule"}</span>
+              {/if}
+            </button>
+          </div>
+
+          {#if selectedScope === "global" && selectedStatus !== "open"}
+            <p class="text-[10px] text-primary">
+              Global wildcard (*) rules apply to all hosts scanned in VulnRadar. Use "This Host" for
+              host-specific exceptions.
+            </p>
+          {/if}
+        </div>
+      {/if}
+
       <p class="text-xs text-on-surface-variant leading-relaxed font-sans">
         {finding.description}
       </p>
