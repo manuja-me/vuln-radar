@@ -24,71 +24,46 @@
 
   async function checkMaximized() {
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      isMaximized = await invoke<boolean>("is_window_maximized");
-    } catch {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        isMaximized = await getCurrentWindow().isMaximized();
-      } catch {}
-    }
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      isMaximized = await getCurrentWindow().isMaximized();
+    } catch {}
   }
 
   async function handleMinimize() {
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("minimize_window");
-    } catch {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        await getCurrentWindow().minimize();
-      } catch (err) {
-        console.warn("Failed to minimize window:", err);
-      }
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().minimize();
+    } catch (err) {
+      console.warn("Failed to minimize window:", err);
     }
   }
 
   async function handleToggleMaximize() {
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      isMaximized = await invoke<boolean>("toggle_maximize_window");
-    } catch {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        const win = getCurrentWindow();
-        await win.toggleMaximize();
-        isMaximized = await win.isMaximized();
-      } catch (err) {
-        console.warn("Failed to toggle maximize window:", err);
-      }
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      await win.toggleMaximize();
+      isMaximized = await win.isMaximized();
+    } catch (err) {
+      console.warn("Failed to toggle maximize window:", err);
     }
   }
 
   async function handleHideToTray() {
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("hide_to_tray");
-    } catch {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        await getCurrentWindow().hide();
-      } catch (err) {
-        console.warn("Failed to hide to tray:", err);
-      }
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().hide();
+    } catch (err) {
+      console.warn("Failed to hide to tray:", err);
     }
   }
 
   async function handleClose() {
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("close_window");
-    } catch {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        await getCurrentWindow().close();
-      } catch (err) {
-        console.warn("Failed to close window:", err);
-      }
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    } catch (err) {
+      console.warn("Failed to close window:", err);
     }
   }
 
@@ -161,7 +136,7 @@
   <div data-tauri-drag-region class="flex-1 h-full flex items-center justify-center px-4 min-w-0">
     <span
       data-tauri-drag-region
-      class="font-mono text-[11px] text-outline/60 truncate pointer-events-none select-none"
+      class="font-mono text-[11px] text-outline truncate pointer-events-none select-none"
     >
       VulnRadar — Enterprise Security Posture & Vulnerability Scanner
     </span>
