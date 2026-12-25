@@ -94,10 +94,14 @@
       <span class="font-bold text-primary text-xs">
         {cvssScores[finding.severity] || "CVSS 5.0"}
       </span>
-      <span class="text-[10px] text-on-surface-variant font-semibold hidden md:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
+      <span
+        class="text-[10px] text-on-surface-variant font-semibold hidden md:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider"
+      >
         {CATEGORY_LABELS[finding.category]}
       </span>
-      <span class="text-[10px] text-outline font-semibold hidden sm:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider">
+      <span
+        class="text-[10px] text-outline font-semibold hidden sm:inline-block px-2 py-0.5 bg-surface-container-lowest border border-surface-container-high rounded uppercase tracking-wider"
+      >
         {finding.owasp_category}
       </span>
       <div class="text-outline p-0.5 hover:text-on-surface transition-colors">
