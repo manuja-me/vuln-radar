@@ -1,18 +1,7 @@
 <script lang="ts">
   import type { MonitorTarget } from "$lib/types";
-  import {
-    Activity,
-    Plus,
-    X,
-    Play,
-    Pause,
-    Clock,
-    RotateCw,
-    Shield,
-    Globe,
-    BellRing,
-    Trash2,
-  } from "lucide-svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
+  import { Activity, Plus, X } from "lucide-svelte";
 
   let {
     monitors = [],
@@ -32,6 +21,19 @@
   let selectedInterval = $state(24);
   let isAdding = $state(false);
   let showAddForm = $state(false);
+  let pendingDeleteMonitor = $state<MonitorTarget | null>(null);
+  let isDeletingMonitor = $state(false);
+
+  async function confirmDeleteMonitor() {
+    if (!pendingDeleteMonitor || !onDeleteMonitor) return;
+    isDeletingMonitor = true;
+    try {
+      await onDeleteMonitor(pendingDeleteMonitor.id);
+      pendingDeleteMonitor = null;
+    } finally {
+      isDeletingMonitor = false;
+    }
+  }
 
   async function handleAdd() {
     const url = newUrl.trim();
@@ -183,9 +185,10 @@
             {#if onDeleteMonitor}
               <button
                 type="button"
-                onclick={() => onDeleteMonitor(m.id)}
+                onclick={() => (pendingDeleteMonitor = m)}
                 class="p-1 text-outline hover:text-error rounded cursor-pointer"
                 title="Delete monitor"
+                aria-label={`Remove ${m.target_url} from Watchdog`}
               >
                 <X class="w-4 h-4" />
               </button>
@@ -196,3 +199,17 @@
     </div>
   {/if}
 </div>
+
+<ConfirmDialog
+  isOpen={pendingDeleteMonitor !== null}
+  title="Remove Watchdog Target"
+  message={pendingDeleteMonitor
+    ? `Stop monitoring and remove "${pendingDeleteMonitor.target_url}" from the Watchdog schedule?`
+    : ""}
+  confirmLabel="Remove Target"
+  cancelLabel="Cancel"
+  variant="danger"
+  isLoading={isDeletingMonitor}
+  onConfirm={confirmDeleteMonitor}
+  onCancel={() => (pendingDeleteMonitor = null)}
+/>

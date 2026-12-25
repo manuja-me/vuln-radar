@@ -15,7 +15,9 @@
   import ExecutiveReportModal from "$lib/components/ExecutiveReportModal.svelte";
   import ShortcutsModal from "$lib/components/ShortcutsModal.svelte";
   import UpdateModal from "$lib/components/UpdateModal.svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import Toast from "$lib/components/Toast.svelte";
+  import { FOOTER_SHORTCUTS } from "$lib/shortcuts";
   import { AlertOctagon, Bell, CheckCircle2, Loader2, X } from "lucide-svelte";
 
   let targetUrl = $state("https://example.com");
@@ -34,15 +36,18 @@
     port_timeout_ms: 600,
   });
 
-  // Active Workspace Navigation View
-  let currentWorkspace = $state<
-    "audit" | "ports" | "dns" | "paths" | "batch" | "watchdog" | "history" | "settings"
-  >("audit");
+  type WorkspaceId =
+    "audit" | "ports" | "dns" | "paths" | "batch" | "watchdog" | "history" | "settings";
 
-  // Modal States
-  let settingsTab = $state<
-    "params" | "ports" | "watchdog" | "wordlists" | "shortcuts" | "data" | "updates"
-  >("params");
+  // Active Workspace Navigation View
+  let currentWorkspace = $state<WorkspaceId>("audit");
+
+  // Modal & Guard States
+  let settingsTab = $state<"params" | "data" | "updates">("params");
+  let settingsDirty = $state(false);
+  let pendingNavigation = $state<(() => void) | null>(null);
+  let isClearHistoryConfirmOpen = $state(false);
+  let isClearingHistory = $state(false);
   let isExportOpen = $state(false);
   let isExecutiveReportOpen = $state(false);
   let isShortcutsOpen = $state(false);
@@ -51,7 +56,25 @@
   let updateVersion = $state("");
   let updateModalRef: any = $state(null);
   let exportMarkdown = $state("");
-  const currentAppVersion = "1.5.2";
+  let currentAppVersion = $state("1.5.2");
+
+  function requestWorkspaceChange(nextWorkspace: WorkspaceId) {
+    if (nextWorkspace === currentWorkspace) return;
+    if (currentWorkspace === "settings" && settingsDirty) {
+      pendingNavigation = () => {
+        settingsDirty = false;
+        currentWorkspace = nextWorkspace;
+      };
+      return;
+    }
+    currentWorkspace = nextWorkspace;
+  }
+
+  function confirmDiscardAndNavigate() {
+    const action = pendingNavigation;
+    pendingNavigation = null;
+    action?.();
+  }
 
   function handleCheckUpdates() {
     isUpdateOpen = true;
@@ -107,12 +130,19 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if (pendingNavigation !== null || isClearHistoryConfirmOpen) {
+      return;
+    }
+
     if (e.key === "Escape") {
-      isExportOpen = false;
-      isExecutiveReportOpen = false;
-      isShortcutsOpen = false;
+      if (isExportOpen || isExecutiveReportOpen || isShortcutsOpen) {
+        isExportOpen = false;
+        isExecutiveReportOpen = false;
+        isShortcutsOpen = false;
+        return;
+      }
       if (currentWorkspace === "settings" || currentWorkspace === "batch") {
-        currentWorkspace = "audit";
+        requestWorkspaceChange("audit");
       }
       return;
     }
@@ -130,7 +160,7 @@
 
     if ((e.ctrlKey || e.metaKey) && e.key === ",") {
       e.preventDefault();
-      currentWorkspace = "settings";
+      requestWorkspaceChange("settings");
       return;
     }
 
@@ -146,19 +176,19 @@
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      currentWorkspace = "batch";
+      requestWorkspaceChange("batch");
       return;
     }
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "h") {
       e.preventDefault();
-      currentWorkspace = "history";
+      requestWorkspaceChange("history");
       return;
     }
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
       e.preventDefault();
-      currentWorkspace = "watchdog";
+      requestWorkspaceChange("watchdog");
       return;
     }
 
@@ -179,7 +209,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
       e.preventDefault();
       settingsTab = "params";
-      currentWorkspace = "settings";
+      requestWorkspaceChange("settings");
       return;
     }
 
@@ -198,6 +228,14 @@
     window.addEventListener("keydown", handleKeydown);
     loadHistory();
     loadMonitors();
+
+    (async () => {
+      try {
+        const { getVersion } = await import("@tauri-apps/api/app");
+        const ver = await getVersion();
+        if (ver) currentAppVersion = ver;
+      } catch {}
+    })();
 
     let unlistenWatchdog: (() => void) | null = null;
     (async () => {
@@ -281,13 +319,22 @@
     }
   }
 
+  function requestClearAllHistory() {
+    if (history.length === 0) return;
+    isClearHistoryConfirmOpen = true;
+  }
+
   async function handleClearAllHistory() {
+    isClearingHistory = true;
     try {
       await invokeTauri("clear_history");
       history = [];
+      isClearHistoryConfirmOpen = false;
       showToast("Scan history cleared", "info");
     } catch {
       showToast("Failed to clear history", "error");
+    } finally {
+      isClearingHistory = false;
     }
   }
 
@@ -346,7 +393,13 @@
 <div
   class="h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
 >
-  <AppHeader {currentWorkspace} currentVersion={currentAppVersion} />
+  <AppHeader
+    {currentWorkspace}
+    currentVersion={currentAppVersion}
+    {hasUpdateAvailable}
+    {updateVersion}
+    onCheckUpdates={handleCheckUpdates}
+  />
 
   <!-- Watchdog Alert Banner -->
   {#if watchdogAlert}
@@ -394,13 +447,11 @@
       {currentWorkspace}
       activeMonitorsCount={monitors.filter((m) => m.is_active).length}
       historyCount={history.length}
-      currentVersion={currentAppVersion}
       {hasUpdateAvailable}
       {updateVersion}
-      {isScanning}
       onCheckUpdates={handleCheckUpdates}
       onSelectWorkspace={(ws) => {
-        currentWorkspace = ws as any;
+        requestWorkspaceChange(ws as WorkspaceId);
       }}
     />
 
@@ -574,13 +625,13 @@
           }}
         />
 
-        <!-- 9. WORKSPACE 07: LOCAL SQLITE LOGS / HISTORY -->
+        <!-- 9. WORKSPACE 07: SCAN HISTORY -->
       {:else if currentWorkspace === "history"}
         <HistoryWorkspace
           {history}
           onSelectScan={handleSelectHistoryScan}
           onDeleteScan={handleDeleteScan}
-          onClearHistory={handleClearAllHistory}
+          onClearHistory={requestClearAllHistory}
         />
 
         <!-- 10. WORKSPACE 08: SETTINGS & ENGINE CONFIGURATION -->
@@ -588,7 +639,7 @@
         <SettingsWorkspace
           activeTab={settingsTab}
           options={scanOptions}
-          {monitors}
+          monitorsCount={monitors.length}
           historyCount={history.length}
           {hasUpdateAvailable}
           {updateVersion}
@@ -598,19 +649,13 @@
             scanOptions = opts;
             showToast("Scan configuration updated", "success");
           }}
-          onAddMonitor={handleAddMonitor}
-          onDeleteMonitor={handleDeleteMonitor}
-          onToggleMonitor={handleToggleMonitor}
-          onScanTarget={(url) => {
-            targetUrl = url;
-            currentWorkspace = "audit";
-            handleScan(url);
+          onClearHistory={requestClearAllHistory}
+          onNavigateWorkspace={(ws) => requestWorkspaceChange(ws)}
+          onOpenShortcuts={() => (isShortcutsOpen = true)}
+          onDirtyChange={(dirty) => {
+            settingsDirty = dirty;
           }}
-          onClearHistory={handleClearAllHistory}
-          onOpenHistory={() => {
-            currentWorkspace = "history";
-          }}
-          onClose={() => (currentWorkspace = "audit")}
+          onClose={() => requestWorkspaceChange("audit")}
         />
       {/if}
     </main>
@@ -641,17 +686,19 @@
       {/if}
     </div>
     <div class="flex items-center gap-3 text-outline text-[11px]">
-      <span>⌘K Target</span>
-      <span>⌘B Fleet</span>
-      <span>⌘O Options</span>
-      <span>⌘, Settings</span>
-      <button
-        type="button"
-        onclick={() => (isShortcutsOpen = true)}
-        class="hover:text-on-surface cursor-pointer"
-      >
-        ? Help
-      </button>
+      {#each FOOTER_SHORTCUTS as sc (sc.id)}
+        {#if sc.id === "open-help"}
+          <button
+            type="button"
+            onclick={() => (isShortcutsOpen = true)}
+            class="hover:text-on-surface cursor-pointer"
+          >
+            {sc.footerLabel}
+          </button>
+        {:else}
+          <span>{sc.footerLabel}</span>
+        {/if}
+      {/each}
     </div>
   </footer>
 </div>
@@ -671,10 +718,34 @@
 <ExecutiveReportModal
   isOpen={isExecutiveReportOpen}
   {report}
+  currentVersion={currentAppVersion}
   onClose={() => (isExecutiveReportOpen = false)}
 />
 
 <ShortcutsModal isOpen={isShortcutsOpen} onClose={() => (isShortcutsOpen = false)} />
+
+<ConfirmDialog
+  isOpen={isClearHistoryConfirmOpen}
+  title="Clear Scan History"
+  message={`Permanently delete all ${history.length} saved scan ${history.length === 1 ? "report" : "reports"}? This action cannot be undone.`}
+  confirmLabel="Clear History"
+  cancelLabel="Cancel"
+  variant="danger"
+  isLoading={isClearingHistory}
+  onConfirm={handleClearAllHistory}
+  onCancel={() => (isClearHistoryConfirmOpen = false)}
+/>
+
+<ConfirmDialog
+  isOpen={pendingNavigation !== null}
+  title="Discard Unsaved Changes"
+  message="You have unsaved scan parameter edits in Settings. Discard your changes and leave Settings?"
+  confirmLabel="Discard Changes"
+  cancelLabel="Stay in Settings"
+  variant="warning"
+  onConfirm={confirmDiscardAndNavigate}
+  onCancel={() => (pendingNavigation = null)}
+/>
 
 <UpdateModal
   bind:this={updateModalRef}

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { X, Keyboard, Command } from "lucide-svelte";
+  import { X, Keyboard } from "lucide-svelte";
+  import { KEYBOARD_SHORTCUTS } from "$lib/shortcuts";
 
   let {
     isOpen = false,
@@ -8,17 +9,6 @@
     isOpen: boolean;
     onClose: () => void;
   } = $props();
-
-  const shortcuts = [
-    { key: "⌘ / Ctrl + K", description: "Focus target URL audit input" },
-    { key: "⌘ / Ctrl + B", description: "Open Batch Fleet Scanner" },
-    { key: "⌘ / Ctrl + H", description: "Open Scan History Archive" },
-    { key: "⌘ / Ctrl + M", description: "Open Continuous Watchdog" },
-    { key: "⌘ / Ctrl + O", description: "Open Scan Parameters & Headers" },
-    { key: "⌘ / Ctrl + E", description: "Export Report (Markdown, JSON, CSV, cURL)" },
-    { key: "⌘ / Ctrl + P", description: "Open Executive PDF / Print Report" },
-    { key: "Esc", description: "Close any open dialog or modal" },
-  ];
 </script>
 
 {#if isOpen}
@@ -60,13 +50,13 @@
 
       <!-- Shortcuts list -->
       <div class="p-4 space-y-1.5 max-h-[60vh] overflow-y-auto">
-        {#each shortcuts as sc}
+        {#each KEYBOARD_SHORTCUTS as sc (sc.id)}
           <div
             class="flex items-center justify-between py-1.5 border-b border-[var(--color-hairline)] last:border-none"
           >
             <span class="text-xs font-mono text-[var(--color-text-body)]">{sc.description}</span>
             <kbd
-              class="px-2 py-0.5 bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[11px] font-mono font-bold text-[var(--color-text-headline)]"
+              class="px-2 py-0.5 bg-[var(--color-canvas)] border border-[var(--color-hairline)] rounded-none text-[11px] font-mono font-bold text-[var(--color-text-headline)] shrink-0 ml-3"
             >
               {sc.key}
             </kbd>

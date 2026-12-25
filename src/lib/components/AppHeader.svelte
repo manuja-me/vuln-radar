@@ -4,9 +4,15 @@
   let {
     currentWorkspace = "audit",
     currentVersion = "1.5.2",
+    hasUpdateAvailable = false,
+    updateVersion = "",
+    onCheckUpdates,
   }: {
     currentWorkspace?: string;
     currentVersion?: string;
+    hasUpdateAvailable?: boolean;
+    updateVersion?: string;
+    onCheckUpdates?: () => void;
   } = $props();
 
   let isMaximized = $state(false);
@@ -133,16 +139,39 @@
 >
   <!-- Left Side: Branding & Workspace Breadcrumb -->
   <div data-tauri-drag-region class="flex items-center gap-2.5 px-3 h-full min-w-0">
-    <div class="flex items-center gap-2 pointer-events-none">
-      <img src="/favicon.png" alt="VulnRadar" class="h-4 w-4 object-contain flex-shrink-0" />
-      <span class="font-mono text-xs font-black uppercase tracking-wider text-on-surface">
+    <div class="flex items-center gap-2">
+      <img
+        src="/favicon.png"
+        alt="VulnRadar"
+        class="h-4 w-4 object-contain flex-shrink-0 pointer-events-none"
+      />
+      <span
+        class="font-mono text-xs font-black uppercase tracking-wider text-on-surface pointer-events-none"
+      >
         VulnRadar
       </span>
-      <span
-        class="font-mono text-[10px] text-outline px-1 py-0.2 bg-surface-container-high rounded hidden sm:inline"
-      >
-        v{currentVersion}
-      </span>
+      {#if onCheckUpdates}
+        <button
+          type="button"
+          onclick={onCheckUpdates}
+          class="font-mono text-[10px] text-outline hover:text-primary px-1.5 py-0.5 bg-surface-container-high hover:bg-surface-container-highest rounded hidden sm:inline-flex items-center gap-1 transition-colors cursor-pointer"
+          title="Check for software updates"
+        >
+          <span>v{currentVersion}</span>
+          {#if hasUpdateAvailable}
+            <span
+              class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"
+              title={`Update v${updateVersion} available`}
+            ></span>
+          {/if}
+        </button>
+      {:else}
+        <span
+          class="font-mono text-[10px] text-outline px-1 py-0.2 bg-surface-container-high rounded hidden sm:inline pointer-events-none"
+        >
+          v{currentVersion}
+        </span>
+      {/if}
     </div>
 
     <!-- Active Workspace Breadcrumb -->
@@ -157,15 +186,8 @@
     </div>
   </div>
 
-  <!-- Center Area: Draggable Space & Window Title -->
-  <div data-tauri-drag-region class="flex-1 h-full flex items-center justify-center px-4 min-w-0">
-    <span
-      data-tauri-drag-region
-      class="font-mono text-[11px] text-outline/60 truncate pointer-events-none select-none"
-    >
-      VulnRadar — Enterprise Security Posture & Vulnerability Scanner
-    </span>
-  </div>
+  <!-- Center Area: Draggable Space -->
+  <div data-tauri-drag-region class="flex-1 h-full min-w-0"></div>
 
   <!-- Right Side: Custom Windows Controls -->
   <div class="flex items-center h-full flex-shrink-0">

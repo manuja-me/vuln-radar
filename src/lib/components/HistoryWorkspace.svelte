@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ScanSummary } from "$lib/types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { HardDrive, X, Trash2 } from "lucide-svelte";
 
   let {
@@ -13,6 +14,15 @@
     onDeleteScan?: (id: string) => void;
     onClearHistory?: () => void;
   } = $props();
+
+  let pendingDeleteScan = $state<ScanSummary | null>(null);
+
+  function confirmDeleteScan() {
+    if (!pendingDeleteScan || !onDeleteScan) return;
+    const id = pendingDeleteScan.id;
+    pendingDeleteScan = null;
+    onDeleteScan(id);
+  }
 
   function getScoreBadge(score?: number) {
     if (score === undefined || score === null)
@@ -31,10 +41,10 @@
       <HardDrive class="w-4 h-4 text-primary" />
       <div>
         <h2 class="text-sm font-bold text-on-surface uppercase tracking-tight">
-          Local SQLite Audit Logs ({history.length})
+          Scan History ({history.length})
         </h2>
         <p class="text-[11px] text-outline mt-0.5">
-          Persisted assessment snapshots with historical vulnerability scores
+          Saved security assessment snapshots with historical vulnerability scores
         </p>
       </div>
     </div>
@@ -94,9 +104,10 @@
             {#if onDeleteScan}
               <button
                 type="button"
-                onclick={() => onDeleteScan(item.id)}
+                onclick={() => (pendingDeleteScan = item)}
                 class="p-1 text-outline hover:text-error rounded cursor-pointer"
                 title="Delete scan"
+                aria-label={`Delete scan for ${item.target_url}`}
               >
                 <X class="w-4 h-4" />
               </button>
@@ -107,3 +118,16 @@
     </div>
   {/if}
 </div>
+
+<ConfirmDialog
+  isOpen={pendingDeleteScan !== null}
+  title="Delete Scan Record"
+  message={pendingDeleteScan
+    ? `Permanently delete the scan record for "${pendingDeleteScan.target_url}" from ${new Date(pendingDeleteScan.scanned_at).toLocaleString()}? This action cannot be undone.`
+    : ""}
+  confirmLabel="Delete Scan"
+  cancelLabel="Cancel"
+  variant="danger"
+  onConfirm={confirmDeleteScan}
+  onCancel={() => (pendingDeleteScan = null)}
+/>

@@ -9,11 +9,12 @@ pub mod wordlists;
 use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
-    BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanOptions, ScanReport,
-    ScanSummary, WordlistRecord,
+    BatchScanItem, BatchScanProgressEvent, DynamicWordlistParams, MonitorTarget,
+    PathAnalysisProgressEvent, PathProbeResult, ScanOptions, ScanReport, ScanSummary,
+    WordlistRecord,
 };
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 
 pub struct AppState {
@@ -23,6 +24,7 @@ pub struct AppState {
 
 #[tauri::command]
 async fn analyze_paths(
+    app: tauri::AppHandle,
     target_url: String,
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
@@ -59,9 +61,10 @@ async fn analyze_paths(
 
     let base_url = crate::server::sanitize_url(&candidate_url)?;
     let sanitized_paths = crate::server::sanitize_word_list(&paths)?;
+    let total = sanitized_paths.len();
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
-    let mut tasks = Vec::new();
+    let mut set = tokio::task::JoinSet::new();
 
     for clean_path in sanitized_paths {
         let sem = semaphore.clone();
@@ -71,9 +74,9 @@ async fn analyze_paths(
         let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
         target_probe_url.set_path(&combined_path);
 
-        tasks.push(tokio::spawn(async move {
+        set.spawn(async move {
             let _permit = sem.acquire().await.ok();
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             let res = client_clone.get(target_probe_url).send().await;
             let elapsed = start.elapsed().as_millis() as u64;
 
@@ -110,13 +113,40 @@ async fn analyze_paths(
                 }
                 Err(_) => None,
             }
-        }));
+        });
     }
 
     let mut results = Vec::new();
-    for t in tasks {
-        if let Ok(Some(item)) = t.await {
-            results.push(item);
+    let mut pending_batch = Vec::new();
+    let mut completed = 0usize;
+    let mut probes_since_emit = 0usize;
+    let mut last_emit = Instant::now();
+
+    while let Some(res) = set.join_next().await {
+        completed += 1;
+        probes_since_emit += 1;
+
+        if let Ok(Some(item)) = res {
+            results.push(item.clone());
+            pending_batch.push(item);
+        }
+
+        let should_emit = probes_since_emit >= 5
+            || last_emit.elapsed() >= Duration::from_millis(150)
+            || completed == total;
+
+        if should_emit {
+            let batch = std::mem::take(&mut pending_batch);
+            let _ = app.emit(
+                "path_analysis_progress",
+                PathAnalysisProgressEvent {
+                    completed,
+                    total,
+                    batch,
+                },
+            );
+            probes_since_emit = 0;
+            last_emit = Instant::now();
         }
     }
 
@@ -140,37 +170,48 @@ async fn scan_target(
 
 #[tauri::command]
 async fn scan_batch(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     urls: Vec<String>,
     options: Option<ScanOptions>,
 ) -> Result<Vec<BatchScanItem>, String> {
-    let mut results = Vec::new();
+    let valid_urls: Vec<String> = urls
+        .into_iter()
+        .map(|raw| raw.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .collect();
+    let total = valid_urls.len();
+    let mut results = Vec::with_capacity(total);
 
-    for raw_url in urls {
-        let url = raw_url.trim().to_string();
-        if url.is_empty() {
-            continue;
-        }
-
-        match scanner::run_scan(&url, options.clone()).await {
+    for (index, url) in valid_urls.into_iter().enumerate() {
+        let item = match scanner::run_scan(&url, options.clone()).await {
             Ok(report) => {
                 let _ = state.db.save_scan(&report);
-                results.push(BatchScanItem {
+                BatchScanItem {
                     url,
                     status: "completed".to_string(),
                     report: Some(report),
                     error: None,
-                });
+                }
             }
-            Err(e) => {
-                results.push(BatchScanItem {
-                    url,
-                    status: "failed".to_string(),
-                    report: None,
-                    error: Some(e),
-                });
-            }
-        }
+            Err(e) => BatchScanItem {
+                url,
+                status: "failed".to_string(),
+                report: None,
+                error: Some(e),
+            },
+        };
+
+        results.push(item.clone());
+        let _ = app.emit(
+            "batch_scan_progress",
+            BatchScanProgressEvent {
+                index,
+                completed: results.len(),
+                total,
+                item,
+            },
+        );
     }
 
     Ok(results)

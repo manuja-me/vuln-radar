@@ -1,133 +1,161 @@
 <script lang="ts">
-  import type { MonitorTarget, ScanOptions, ScanReport, WordlistConfig } from "$lib/types";
-  import WordlistSelector from "./WordlistSelector.svelte";
+  import type { ScanOptions, WordlistConfig } from "$lib/types";
+  import { BUILTIN_WORDLISTS, WORDLIST_PRESETS } from "$lib/wordlists";
   import {
     Sliders,
-    Server,
-    Activity,
-    Layers,
-    ListFilter,
-    Keyboard,
     Database,
-    Globe,
     Plus,
     Trash2,
-    Play,
-    Pause,
     RotateCw,
-    BellRing,
-    Loader2,
-    CheckCircle2,
-    AlertOctagon,
-    AlertTriangle,
-    ArrowRight,
-    Check,
-    Info,
-    Terminal,
     ShieldCheck,
     Sparkles,
-    Download,
     ExternalLink,
     ArrowLeft,
-    X,
+    ArrowUpRight,
+    Radar,
+    FolderSearch,
+    Activity,
+    History,
+    Keyboard,
+    AlertTriangle,
   } from "lucide-svelte";
+
+  type SettingsTab = "params" | "data" | "updates";
+
+  const DEFAULT_WORDLIST_CONFIG: WordlistConfig = {
+    selectedIds: ["common_paths", "sensitive_files", "api_documentation"],
+    customPaths: [],
+    activePreset: "balanced",
+  };
 
   let {
     activeTab = "params",
     options,
-    monitors = [],
+    monitorsCount = 0,
     historyCount = 0,
     hasUpdateAvailable = false,
     updateVersion = "",
     currentVersion = "1.5.2",
     onCheckUpdates,
     onApplyOptions,
-    onAddMonitor,
-    onDeleteMonitor,
-    onToggleMonitor,
-    onScanTarget,
     onClearHistory,
-    onOpenHistory,
+    onNavigateWorkspace,
+    onOpenShortcuts,
+    onDirtyChange,
     onClose,
   }: {
-    activeTab?: "params" | "ports" | "watchdog" | "wordlists" | "shortcuts" | "data" | "updates";
+    activeTab?: SettingsTab;
     options: ScanOptions;
-    monitors: MonitorTarget[];
+    monitorsCount?: number;
     historyCount?: number;
     hasUpdateAvailable?: boolean;
     updateVersion?: string;
     currentVersion?: string;
     onCheckUpdates?: () => void;
     onApplyOptions?: (newOptions: ScanOptions) => void;
-    onAddMonitor?: (url: string, intervalHours: number) => Promise<void>;
-    onDeleteMonitor?: (id: string) => Promise<void>;
-    onToggleMonitor?: (id: string) => Promise<void>;
-    onScanTarget?: (url: string) => void;
-    onClearHistory?: () => Promise<void>;
-    onOpenHistory?: () => void;
+    onClearHistory?: () => void;
+    onNavigateWorkspace?: (ws: "ports" | "paths" | "watchdog" | "history") => void;
+    onOpenShortcuts?: () => void;
+    onDirtyChange?: (dirty: boolean) => void;
     onClose?: () => void;
   } = $props();
 
-  let currentTab = $state<
-    "params" | "ports" | "watchdog" | "wordlists" | "shortcuts" | "data" | "updates"
-  >("params");
+  let currentTab = $state<SettingsTab>("params");
 
-  // Sync activeTab when changed from parent
   $effect(() => {
     if (activeTab) {
       currentTab = activeTab;
     }
   });
 
-  // --- Scan Parameters & Headers Local State ---
+  // --- Scan Parameters Local State ---
   let headerRows = $state<{ key: string; value: string }[]>([{ key: "", value: "" }]);
   let userAgentInput = $state("");
   let timeoutSeconds = $state(15);
   let includeSubdomains = $state<boolean>(true);
-
-  // --- Port Scanner Local State ---
-  let enablePortScan = $state<boolean>(true);
-  let portScanProfile = $state("top20");
-  let customPortsInput = $state("21, 22, 80, 443, 3000-3005, 8080, 8443");
-  let portTimeoutMs = $state(600);
-
-  // --- Wordlist Engine Local State ---
   let wordlistConfig = $state<WordlistConfig>({
-    selectedIds: ["common_paths", "sensitive_files", "api_documentation"],
-    customPaths: [],
-    activePreset: "balanced",
+    selectedIds: [...DEFAULT_WORDLIST_CONFIG.selectedIds],
+    customPaths: [...DEFAULT_WORDLIST_CONFIG.customPaths],
+    activePreset: DEFAULT_WORDLIST_CONFIG.activePreset,
   });
 
-  // Initialize and synchronize options state
-  let initialized = false;
+  function loadFromOptions(opts: ScanOptions | undefined) {
+    headerRows =
+      opts?.custom_headers && opts.custom_headers.length > 0
+        ? opts.custom_headers.map(([key, value]) => ({ key, value }))
+        : [{ key: "", value: "" }];
+    userAgentInput = opts?.user_agent || "";
+    timeoutSeconds = opts?.timeout_seconds ?? 15;
+    includeSubdomains = opts?.include_subdomains ?? true;
+    wordlistConfig = opts?.wordlist_config
+      ? {
+          selectedIds: [...opts.wordlist_config.selectedIds],
+          customPaths: [...opts.wordlist_config.customPaths],
+          activePreset: opts.wordlist_config.activePreset,
+        }
+      : {
+          selectedIds: [...DEFAULT_WORDLIST_CONFIG.selectedIds],
+          customPaths: [...DEFAULT_WORDLIST_CONFIG.customPaths],
+          activePreset: DEFAULT_WORDLIST_CONFIG.activePreset,
+        };
+  }
+
+  let initialized = $state(false);
   $effect(() => {
     if (options && !initialized) {
-      headerRows =
-        options.custom_headers && options.custom_headers.length > 0
-          ? options.custom_headers.map(([key, value]) => ({ key, value }))
-          : [{ key: "", value: "" }];
-      userAgentInput = options?.user_agent || "";
-      timeoutSeconds = options?.timeout_seconds || 15;
-      includeSubdomains = options?.include_subdomains ?? true;
-
-      enablePortScan = options?.enable_port_scan ?? true;
-      portScanProfile = options?.port_scan_profile || "top20";
-      customPortsInput = options?.custom_ports || "21, 22, 80, 443, 3000-3005, 8080, 8443";
-      portTimeoutMs = options?.port_timeout_ms || 600;
-
-      wordlistConfig = options?.wordlist_config
-        ? {
-            selectedIds: [...options.wordlist_config.selectedIds],
-            customPaths: [...options.wordlist_config.customPaths],
-            activePreset: options.wordlist_config.activePreset,
-          }
-        : {
-            selectedIds: ["common_paths", "sensitive_files", "api_documentation"],
-            customPaths: [],
-            activePreset: "balanced",
-          };
+      loadFromOptions(options);
       initialized = true;
     }
+  });
+
+  function normalizeHeaders(rows: { key: string; value: string }[]): [string, string][] {
+    return rows
+      .filter((r) => r.key.trim().length > 0)
+      .map((r) => [r.key.trim(), r.value.trim()] as [string, string]);
+  }
+
+  function serializeState(
+    headers: [string, string][],
+    ua: string,
+    timeout: number,
+    subdomains: boolean,
+    wl: WordlistConfig
+  ): string {
+    return JSON.stringify({
+      headers,
+      ua: ua.trim(),
+      timeout: Number(timeout) || 15,
+      subdomains,
+      selectedIds: [...wl.selectedIds].sort(),
+      customPaths: [...wl.customPaths],
+      activePreset: wl.activePreset,
+    });
+  }
+
+  const savedSnapshot = $derived(
+    serializeState(
+      options?.custom_headers ?? [],
+      options?.user_agent ?? "",
+      options?.timeout_seconds ?? 15,
+      options?.include_subdomains ?? true,
+      options?.wordlist_config ?? DEFAULT_WORDLIST_CONFIG
+    )
+  );
+
+  const currentSnapshot = $derived(
+    serializeState(
+      normalizeHeaders(headerRows),
+      userAgentInput,
+      timeoutSeconds,
+      includeSubdomains,
+      wordlistConfig
+    )
+  );
+
+  const isDirty = $derived(initialized && currentSnapshot !== savedSnapshot);
+
+  $effect(() => {
+    onDirtyChange?.(isDirty);
   });
 
   function addHeaderRow() {
@@ -141,86 +169,56 @@
     }
   }
 
+  function applyWordlistPreset(presetId: string) {
+    const preset = WORDLIST_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    wordlistConfig = {
+      ...wordlistConfig,
+      activePreset: preset.id,
+      selectedIds: [...preset.selectedIds],
+    };
+  }
+
+  function toggleWordlistId(id: string) {
+    const exists = wordlistConfig.selectedIds.includes(id);
+    const nextIds = exists
+      ? wordlistConfig.selectedIds.filter((item) => item !== id)
+      : [...wordlistConfig.selectedIds, id];
+    const matchedPreset = WORDLIST_PRESETS.find(
+      (p) =>
+        p.selectedIds.length === nextIds.length &&
+        p.selectedIds.every((pid) => nextIds.includes(pid))
+    );
+    wordlistConfig = {
+      ...wordlistConfig,
+      selectedIds: nextIds,
+      activePreset: matchedPreset ? matchedPreset.id : "custom",
+    };
+  }
+
+  function handleDiscardChanges() {
+    loadFromOptions(options);
+  }
+
   function handleSaveParameters() {
-    const validHeaders = headerRows
-      .filter((r) => r.key.trim().length > 0)
-      .map((r) => [r.key.trim(), r.value.trim()] as [string, string]);
+    const validHeaders = normalizeHeaders(headerRows);
 
     const newOptions: ScanOptions = {
+      ...options,
       custom_headers: validHeaders.length > 0 ? validHeaders : undefined,
       user_agent: userAgentInput.trim() ? userAgentInput.trim() : undefined,
       timeout_seconds: Number(timeoutSeconds) || 15,
       include_subdomains: includeSubdomains,
-      enable_port_scan: enablePortScan,
-      port_scan_profile: portScanProfile,
-      custom_ports: customPortsInput.trim() ? customPortsInput.trim() : undefined,
-      port_timeout_ms: Number(portTimeoutMs) || 800,
-      wordlist_config: wordlistConfig,
+      wordlist_config: {
+        selectedIds: [...wordlistConfig.selectedIds],
+        customPaths: [...wordlistConfig.customPaths],
+        activePreset: wordlistConfig.activePreset,
+      },
     };
 
-    if (onApplyOptions) {
-      onApplyOptions(newOptions);
-    }
+    onApplyOptions?.(newOptions);
   }
 
-  // --- Watchdog Local State ---
-  let newWatchdogUrl = $state("");
-  let selectedInterval = $state(24);
-  let isAddingWatchdog = $state(false);
-
-  async function handleAddWatchdog() {
-    const url = newWatchdogUrl.trim();
-    if (!url || !onAddMonitor) return;
-    isAddingWatchdog = true;
-    try {
-      await onAddMonitor(url, selectedInterval);
-      newWatchdogUrl = "";
-    } finally {
-      isAddingWatchdog = false;
-    }
-  }
-
-  function formatWatchdogDate(iso?: string | null) {
-    if (!iso) return "Never";
-    try {
-      const d = new Date(iso);
-      return (
-        d.toLocaleDateString() +
-        " " +
-        d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      );
-    } catch {
-      return iso;
-    }
-  }
-
-  function getScoreBadge(score?: number | null) {
-    if (score === undefined || score === null)
-      return "bg-[var(--color-canvas)] text-[var(--color-text-muted)] border border-[var(--color-hairline)] rounded-none";
-    if (score >= 85)
-      return "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 rounded-none";
-    if (score >= 70)
-      return "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 rounded-none";
-    if (score >= 50)
-      return "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 rounded-none";
-    return "bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30 rounded-none";
-  }
-
-  // --- Keyboard Shortcuts Reference ---
-  const shortcutsList = [
-    { key: "⌘ / Ctrl + ,", description: "Open Settings Workspace" },
-    { key: "⌘ / Ctrl + K", description: "Focus target domain input" },
-    { key: "⌘ / Ctrl + H", description: "Open Scan History Archive" },
-    { key: "⌘ / Ctrl + O", description: "Open Scan & Recon Parameters" },
-    { key: "⌘ / Ctrl + M", description: "Open Continuous Watchdog" },
-    { key: "⌘ / Ctrl + B", description: "Open Fleet Batch Scanner" },
-    { key: "⌘ / Ctrl + E", description: "Export Report (Markdown, JSON)" },
-    { key: "⌘ / Ctrl + P", description: "Print Executive PDF Report" },
-    { key: "Esc", description: "Close active modal or subdialog" },
-    { key: "?", description: "Open keyboard shortcuts guide" },
-  ];
-
-  // Derived indicators
   const hasCustomParams = $derived(
     !!(
       headerRows.filter((r) => r.key.trim().length > 0).length > 0 ||
@@ -230,7 +228,42 @@
     )
   );
 
-  const activeMonitorsCount = $derived(monitors.filter((m) => m.is_active).length);
+  const quickLinks: {
+    id: "ports" | "paths" | "watchdog" | "history";
+    title: string;
+    subtitle: string;
+    badge: string;
+    icon: typeof Radar;
+  }[] = [
+    {
+      id: "ports",
+      title: "Port Matrix",
+      subtitle: "Configure TCP port profiles and run network scans",
+      badge: "02/PORTS",
+      icon: Radar,
+    },
+    {
+      id: "paths",
+      title: "Path Radar & Wordlists",
+      subtitle: "Manage custom wordlists and probe exposed paths",
+      badge: "04/PATHS",
+      icon: FolderSearch,
+    },
+    {
+      id: "watchdog",
+      title: "Watchdog Monitor",
+      subtitle: "Schedule recurring checks and score alerts",
+      badge: "06/WATCHDOG",
+      icon: Activity,
+    },
+    {
+      id: "history",
+      title: "Scan History",
+      subtitle: "Browse, reload, or remove saved scan reports",
+      badge: "07/LOGS",
+      icon: History,
+    },
+  ];
 </script>
 
 <div class="flex flex-col w-full max-w-7xl mx-auto pb-10 animate-fade-in flex-1">
@@ -249,43 +282,60 @@
           <h2 class="text-sm font-black text-on-surface uppercase tracking-tight font-mono">
             Settings & Engine Configuration
           </h2>
-          <span
-            class="px-1.5 py-0.2 text-[10px] bg-surface-container-lowest text-outline rounded font-mono border border-surface-container-high uppercase font-bold"
-          >
-            VULNRADAR
-          </span>
+          {#if isDirty}
+            <span
+              class="px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-400 rounded font-mono border border-amber-500/30 uppercase font-bold"
+            >
+              Unsaved
+            </span>
+          {/if}
         </div>
         <p class="text-xs text-outline font-mono mt-0.5">
-          Manage audit parameters, active watchdog, scanner profiles, wordlists, and preferences
+          Configure global scan parameters, storage preferences, and software updates
         </p>
       </div>
     </div>
 
-    {#if onClose}
-      <button
-        type="button"
-        onclick={onClose}
-        class="h-8 px-3 rounded bg-surface-container-lowest hover:bg-surface-container-high border border-surface-container-high text-xs font-mono font-bold uppercase text-outline hover:text-on-surface transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
-        title="Return to primary audit workspace"
-      >
-        <ArrowLeft class="w-3.5 h-3.5" />
-        <span class="hidden sm:inline">Back to Audit</span>
-      </button>
-    {/if}
+    <div class="flex items-center gap-2 shrink-0">
+      {#if onOpenShortcuts}
+        <button
+          type="button"
+          onclick={onOpenShortcuts}
+          class="h-8 px-2.5 rounded bg-surface-container-lowest hover:bg-surface-container-high border border-surface-container-high text-xs font-mono font-bold uppercase text-outline hover:text-on-surface transition-colors cursor-pointer flex items-center gap-1.5"
+          title="View keyboard shortcuts (?)"
+        >
+          <Keyboard class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline">Shortcuts</span>
+          <kbd class="text-[10px] opacity-70">?</kbd>
+        </button>
+      {/if}
+      {#if onClose}
+        <button
+          type="button"
+          onclick={onClose}
+          class="h-8 px-3 rounded bg-surface-container-lowest hover:bg-surface-container-high border border-surface-container-high text-xs font-mono font-bold uppercase text-outline hover:text-on-surface transition-colors cursor-pointer flex items-center gap-1.5"
+          title="Return to primary audit workspace"
+        >
+          <ArrowLeft class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline">Back to Audit</span>
+        </button>
+      {/if}
+    </div>
   </section>
 
   <!-- Main Dual-Pane Container -->
   <div
-    class="flex-1 flex flex-col md:flex-row min-h-[640px] bg-surface-container-low border border-surface-container-high rounded-b-lg overflow-hidden shadow-sm"
+    class="flex-1 flex flex-col md:flex-row min-h-[600px] bg-surface-container-low border border-surface-container-high rounded-b-lg overflow-hidden shadow-sm"
   >
-    <!-- Left Navigation Rail -->
+    <!-- Left Navigation Rail (Global Configuration Only) -->
     <nav
+      aria-label="Settings sections"
       class="w-full md:w-56 bg-surface-container border-b md:border-b-0 md:border-r border-surface-container-high p-3 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto shrink-0 font-mono"
     >
       <button
         type="button"
         onclick={() => (currentTab = "params")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap {currentTab ===
         'params'
           ? 'bg-on-surface text-surface-container-lowest font-black'
           : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
@@ -294,115 +344,41 @@
           <Sliders class="w-3.5 h-3.5" />
           <span>01/PARAMETERS</span>
         </div>
-        {#if hasCustomParams}
+        {#if isDirty}
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400" title="Unsaved changes"></span>
+        {:else if hasCustomParams}
           <span class="w-1.5 h-1.5 rounded-full bg-primary" title="Custom parameters active"></span>
         {/if}
       </button>
 
       <button
         type="button"
-        onclick={() => (currentTab = "ports")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
-        'ports'
-          ? 'bg-on-surface text-surface-container-lowest font-black'
-          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
-      >
-        <div class="flex items-center gap-2.5">
-          <Server class="w-3.5 h-3.5" />
-          <span>02/PORTS</span>
-        </div>
-        {#if enablePortScan}
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Port scanner enabled"></span>
-        {/if}
-      </button>
-
-      <button
-        type="button"
-        onclick={() => (currentTab = "watchdog")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
-        'watchdog'
-          ? 'bg-on-surface text-surface-container-lowest font-black'
-          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
-      >
-        <div class="flex items-center gap-2.5">
-          <Activity class="w-3.5 h-3.5" />
-          <span>03/WATCHDOG</span>
-        </div>
-        {#if activeMonitorsCount > 0}
-          <span
-            class="px-1.5 py-0.2 text-[10px] font-mono rounded bg-surface-container-lowest text-on-surface border border-surface-container-high"
-          >
-            {activeMonitorsCount}
-          </span>
-        {/if}
-      </button>
-
-      <button
-        type="button"
-        onclick={() => (currentTab = "wordlists")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
-        'wordlists'
-          ? 'bg-on-surface text-surface-container-lowest font-black'
-          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
-      >
-        <div class="flex items-center gap-2.5">
-          <ListFilter class="w-3.5 h-3.5" />
-          <span>04/WORDLISTS</span>
-        </div>
-        {#if wordlistConfig.selectedIds.length > 0}
-          <span
-            class="px-1.5 py-0.2 text-[10px] font-mono rounded bg-surface-container-lowest text-on-surface border border-surface-container-high"
-          >
-            {wordlistConfig.selectedIds.length}
-          </span>
-        {/if}
-      </button>
-
-      <button
-        type="button"
-        onclick={() => (currentTab = "shortcuts")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
-        'shortcuts'
-          ? 'bg-on-surface text-surface-container-lowest font-black'
-          : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
-      >
-        <div class="flex items-center gap-2.5">
-          <Keyboard class="w-3.5 h-3.5" />
-          <span>05/SHORTCUTS</span>
-        </div>
-        <kbd class="text-[10px] font-mono opacity-70">⌘K</kbd>
-      </button>
-
-      <div class="hidden md:block my-2 border-t border-surface-container-high"></div>
-
-      <button
-        type="button"
         onclick={() => (currentTab = "data")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap {currentTab ===
         'data'
           ? 'bg-on-surface text-surface-container-lowest font-black'
           : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Database class="w-3.5 h-3.5" />
-          <span>06/STORAGE</span>
+          <span>02/STORAGE & ABOUT</span>
         </div>
         {#if historyCount > 0}
-          <span class="text-[10px] font-mono text-outline">{historyCount}</span>
+          <span class="text-[10px] font-mono opacity-80">{historyCount}</span>
         {/if}
       </button>
 
       <button
         type="button"
         onclick={() => (currentTab = "updates")}
-        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer {currentTab ===
+        class="px-3 py-2 rounded text-xs font-bold uppercase flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap {currentTab ===
         'updates'
           ? 'bg-on-surface text-surface-container-lowest font-black'
           : 'text-outline hover:text-on-surface hover:bg-surface-container-highest'}"
       >
         <div class="flex items-center gap-2.5">
           <Sparkles class="w-3.5 h-3.5 text-primary" />
-          <span>07/UPDATES</span>
+          <span>03/UPDATES</span>
         </div>
         {#if hasUpdateAvailable}
           <span class="w-2 h-2 rounded-full bg-primary animate-pulse" title="Update available"
@@ -413,7 +389,7 @@
 
     <!-- Right Expansive Content Workspace -->
     <div class="flex-1 min-w-0 flex flex-col bg-surface-container-lowest overflow-hidden">
-      <div class="flex-1 overflow-y-auto p-5 sm:p-6 md:p-8 space-y-6">
+      <div class="flex-1 overflow-y-auto p-5 sm:p-6 md:p-8 space-y-8">
         <!-- 01/PARAMETERS TAB -->
         {#if currentTab === "params"}
           <div class="space-y-6 animate-fade-in">
@@ -422,7 +398,8 @@
                 Scan Reconnaissance & Request Parameters
               </h3>
               <p class="text-xs text-outline mt-0.5 font-mono">
-                Configure HTTP injection headers, client identity, timeout limits, and domain scope.
+                Configure HTTP injection headers, client identity, timeout limits, subdomain scope,
+                and endpoint wordlist presets.
               </p>
             </div>
 
@@ -462,6 +439,7 @@
                       onclick={() => removeHeaderRow(i)}
                       class="w-9 h-9 flex items-center justify-center text-outline hover:text-error hover:bg-surface-container-highest rounded transition-colors cursor-pointer"
                       title="Remove header"
+                      aria-label="Remove header"
                     >
                       <Trash2 class="w-3.5 h-3.5" />
                     </button>
@@ -521,283 +499,51 @@
                 </label>
               </div>
             </div>
-          </div>
 
-          <!-- 02/PORTS TAB -->
-        {:else if currentTab === "ports"}
-          <div class="space-y-6 animate-fade-in">
-            <div>
-              <h3 class="text-sm font-bold text-on-surface font-mono uppercase tracking-tight">
-                Port Scanner & Network Reconnaissance
-              </h3>
-              <p class="text-xs text-outline mt-0.5 font-mono">
-                Configure concurrent TCP connection probes, port lists, and socket timeouts.
-              </p>
-            </div>
-
-            <div class="space-y-4">
-              <label
-                class="flex items-center gap-2.5 p-3 bg-surface-container rounded border border-surface-container-high cursor-pointer hover:bg-surface-container-highest transition-colors"
-              >
-                <input
-                  type="checkbox"
-                  bind:checked={enablePortScan}
-                  class="rounded text-primary focus:ring-0 cursor-pointer"
-                />
+            <!-- Endpoint Discovery Wordlist Presets -->
+            <div
+              class="p-4 bg-surface-container rounded border border-surface-container-high space-y-3 font-mono"
+            >
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <span class="text-xs font-mono font-bold uppercase text-on-surface">
-                    Enable Background TCP Port Scanner
+                  <span class="text-xs font-bold uppercase tracking-wider text-on-surface">
+                    Audit Endpoint Wordlist Presets
                   </span>
-                  <p class="text-[11px] font-mono text-outline mt-0.5">
-                    Scans key server ports concurrently during primary target audits
+                  <p class="text-[11px] text-outline mt-0.5">
+                    Selected built-in catalogs are probed during target audits.
                   </p>
                 </div>
-              </label>
-
-              {#if enablePortScan}
-                <div
-                  class="space-y-4 p-4 bg-surface-container rounded border border-surface-container-high animate-fade-in"
-                >
-                  <div class="space-y-1.5">
-                    <span class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
-                      Port Profile Preset
-                    </span>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {#each [{ id: "top20", label: "Top 20 Critical" }, { id: "top100", label: "Top 100 Common" }, { id: "databases", label: "Databases & Cache" }, { id: "custom", label: "Custom Ports" }] as profile}
-                        <button
-                          type="button"
-                          onclick={() => (portScanProfile = profile.id)}
-                          class="p-2.5 rounded text-xs font-mono font-bold uppercase text-center border transition-colors cursor-pointer {portScanProfile ===
-                          profile.id
-                            ? 'bg-primary text-on-primary border-primary shadow-xs'
-                            : 'bg-surface-container-lowest text-outline hover:text-on-surface border-surface-container-high'}"
-                        >
-                          {profile.label}
-                        </button>
-                      {/each}
-                    </div>
-                  </div>
-
-                  {#if portScanProfile === "custom"}
-                    <div class="space-y-1.5 animate-fade-in">
-                      <label
-                        for="settings-custom-ports"
-                        class="text-xs font-bold uppercase tracking-wider text-outline font-mono"
-                      >
-                        Custom Port Specification (Ranges & Lists)
-                      </label>
-                      <input
-                        id="settings-custom-ports"
-                        type="text"
-                        bind:value={customPortsInput}
-                        placeholder="e.g. 21, 22, 80, 443, 3000-3005, 8080"
-                        class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
-                      />
-                    </div>
-                  {/if}
-
-                  <div class="space-y-1.5">
-                    <label
-                      for="settings-port-timeout"
-                      class="text-xs font-bold uppercase tracking-wider text-outline font-mono"
-                    >
-                      Connection Timeout per Port ({portTimeoutMs}ms)
-                    </label>
-                    <input
-                      id="settings-port-timeout"
-                      type="range"
-                      min="200"
-                      max="3000"
-                      step="100"
-                      bind:value={portTimeoutMs}
-                      class="w-full accent-primary cursor-pointer"
-                    />
-                    <div class="flex justify-between text-[10px] font-mono text-outline">
-                      <span>200ms (Fast / Local)</span>
-                      <span>800ms (Standard)</span>
-                      <span>3000ms (High Latency)</span>
-                    </div>
-                  </div>
-                </div>
-              {/if}
-            </div>
-          </div>
-
-          <!-- 03/WATCHDOG TAB -->
-        {:else if currentTab === "watchdog"}
-          <div class="space-y-6 animate-fade-in">
-            <div>
-              <h3 class="text-sm font-bold text-on-surface font-mono uppercase tracking-tight">
-                Automated Background Watchdog Daemon
-              </h3>
-              <p class="text-xs text-outline mt-0.5 font-mono">
-                Schedules periodic security health checks and triggers desktop alerts if scores
-                decline.
-              </p>
-            </div>
-
-            <!-- Add Monitor Target Form -->
-            <div
-              class="p-4 bg-surface-container rounded border border-surface-container-high space-y-3"
-            >
-              <span class="text-xs font-bold uppercase tracking-wider text-outline font-mono">
-                Schedule New Monitored Host
-              </span>
-              <div class="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  type="text"
-                  bind:value={newWatchdogUrl}
-                  placeholder="https://app.example.com"
-                  class="flex-1 h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none"
-                />
                 <select
-                  bind:value={selectedInterval}
-                  class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline outline-none cursor-pointer"
+                  aria-label="Wordlist preset"
+                  value={wordlistConfig.activePreset}
+                  onchange={(e) =>
+                    applyWordlistPreset((e.currentTarget as HTMLSelectElement).value)}
+                  class="h-8 px-2.5 text-xs bg-surface-container-lowest rounded border border-surface-container-high text-on-surface outline-none cursor-pointer"
                 >
-                  <option value={1}>Every 1 Hour</option>
-                  <option value={6}>Every 6 Hours</option>
-                  <option value={12}>Every 12 Hours</option>
-                  <option value={24}>Every 24 Hours</option>
+                  {#each WORDLIST_PRESETS as preset (preset.id)}
+                    <option value={preset.id}>{preset.name}</option>
+                  {/each}
                 </select>
-                <button
-                  type="button"
-                  disabled={isAddingWatchdog || !newWatchdogUrl.trim()}
-                  onclick={handleAddWatchdog}
-                  class="h-9 px-4 bg-primary text-on-primary font-bold uppercase font-mono text-xs rounded hover:bg-primary/90 transition-opacity cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                  {isAddingWatchdog ? "Adding..." : "+ Add Target"}
-                </button>
+              </div>
+
+              <div class="flex flex-wrap gap-2">
+                {#each BUILTIN_WORDLISTS as wl (wl.id)}
+                  {@const selected = wordlistConfig.selectedIds.includes(wl.id)}
+                  <button
+                    type="button"
+                    onclick={() => toggleWordlistId(wl.id)}
+                    class="px-2.5 py-1 rounded text-[11px] font-bold border transition-colors cursor-pointer {selected
+                      ? 'bg-primary/15 text-primary border-primary/40'
+                      : 'bg-surface-container-lowest text-outline border-surface-container-high hover:text-on-surface'}"
+                  >
+                    {wl.name} ({wl.paths.length})
+                  </button>
+                {/each}
               </div>
             </div>
-
-            <!-- Monitored Targets List -->
-            <div class="space-y-2">
-              {#if monitors.length === 0}
-                <div
-                  class="py-12 text-center bg-surface-container rounded border border-surface-container-high font-mono text-xs text-outline space-y-2"
-                >
-                  <Activity class="w-8 h-8 text-outline mx-auto opacity-50" />
-                  <p>No active watchdog domains scheduled.</p>
-                </div>
-              {:else}
-                {#each monitors as m}
-                  <div
-                    class="p-3.5 bg-surface-container rounded border border-surface-container-high flex items-center justify-between gap-4 font-mono"
-                  >
-                    <div class="min-w-0 space-y-1">
-                      <div class="flex items-center gap-2">
-                        <span class="text-xs font-bold text-on-surface truncate">
-                          {m.target_url}
-                        </span>
-                        <span
-                          class="px-2 py-0.5 text-[10px] rounded {getScoreBadge(
-                            m.last_score
-                          )} font-bold"
-                        >
-                          {m.last_score !== null && m.last_score !== undefined
-                            ? `${m.last_score}/100`
-                            : "PENDING"}
-                        </span>
-                      </div>
-                      <div class="text-[11px] text-outline">
-                        Interval: {m.interval_hours}h • Next check: {formatWatchdogDate(
-                          m.next_scan_at
-                        )}
-                      </div>
-                    </div>
-
-                    <div class="flex items-center gap-2 shrink-0">
-                      {#if onScanTarget}
-                        <button
-                          type="button"
-                          onclick={() => onScanTarget(m.target_url)}
-                          class="px-2.5 py-1 bg-surface-container-lowest hover:bg-surface-container-highest text-on-surface rounded text-xs font-bold uppercase border border-surface-container-high transition-colors cursor-pointer"
-                        >
-                          Audit Now
-                        </button>
-                      {/if}
-                      {#if onToggleMonitor}
-                        <button
-                          type="button"
-                          onclick={() => onToggleMonitor(m.id)}
-                          class="p-1.5 rounded text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors cursor-pointer"
-                          title={m.is_active ? "Pause watchdog" : "Resume watchdog"}
-                        >
-                          {#if m.is_active}
-                            <Pause class="w-3.5 h-3.5" />
-                          {:else}
-                            <Play class="w-3.5 h-3.5" />
-                          {/if}
-                        </button>
-                      {/if}
-                      {#if onDeleteMonitor}
-                        <button
-                          type="button"
-                          onclick={() => onDeleteMonitor(m.id)}
-                          class="p-1.5 rounded text-outline hover:text-error hover:bg-surface-container-highest transition-colors cursor-pointer"
-                          title="Remove watchdog"
-                        >
-                          <Trash2 class="w-3.5 h-3.5" />
-                        </button>
-                      {/if}
-                    </div>
-                  </div>
-                {/each}
-              {/if}
-            </div>
           </div>
 
-          <!-- 04/WORDLISTS TAB -->
-        {:else if currentTab === "wordlists"}
-          <div class="space-y-6 animate-fade-in w-full">
-            <div>
-              <h3 class="text-sm font-bold text-on-surface font-mono uppercase tracking-tight">
-                Wordlist & Path Discovery Engine
-              </h3>
-              <p class="text-xs text-outline mt-0.5 font-mono">
-                Select target path catalogs, sensitive file signatures, or create dynamic dictionary
-                patterns.
-              </p>
-            </div>
-
-            <!-- Full Width Wordlist Selector -->
-            <WordlistSelector
-              bind:config={wordlistConfig}
-              onChange={(newCfg) => {
-                wordlistConfig = newCfg;
-              }}
-            />
-          </div>
-
-          <!-- 06/SHORTCUTS TAB -->
-        {:else if currentTab === "shortcuts"}
-          <div class="space-y-6 animate-fade-in">
-            <div>
-              <h3 class="text-sm font-bold text-on-surface font-mono uppercase tracking-tight">
-                Keyboard Shortcuts & Navigation
-              </h3>
-              <p class="text-xs text-outline mt-0.5 font-mono">
-                Quick desktop hotkeys for rapid terminal operations and workspace switching.
-              </p>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {#each shortcutsList as shortcut}
-                <div
-                  class="p-3 bg-surface-container rounded border border-surface-container-high flex items-center justify-between gap-3 font-mono"
-                >
-                  <span class="text-xs text-on-surface">{shortcut.description}</span>
-                  <kbd
-                    class="px-2 py-1 bg-surface-container-lowest text-primary rounded border border-surface-container-high text-xs font-bold shrink-0"
-                  >
-                    {shortcut.key}
-                  </kbd>
-                </div>
-              {/each}
-            </div>
-          </div>
-
-          <!-- 07/STORAGE TAB -->
+          <!-- 02/STORAGE & ABOUT TAB -->
         {:else if currentTab === "data"}
           <div class="space-y-6 animate-fade-in">
             <div>
@@ -805,27 +551,27 @@
                 Storage, Diagnostics & About
               </h3>
               <p class="text-xs text-outline mt-0.5 font-mono">
-                Local SQLite database state and system build telemetry.
+                Local scan storage metrics and application build information.
               </p>
             </div>
 
-            <!-- Database Metrics Cards -->
+            <!-- Storage Metrics Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div
                 class="p-4 bg-surface-container rounded border border-surface-container-high space-y-1 font-mono"
               >
                 <span class="text-xs font-bold text-outline uppercase tracking-wider">
-                  Persisted Scans
+                  Saved Scans
                 </span>
                 <div class="text-xl font-bold text-on-surface flex items-center justify-between">
                   <span>{historyCount} Snapshots</span>
-                  {#if onOpenHistory}
+                  {#if onNavigateWorkspace}
                     <button
                       type="button"
-                      onclick={onOpenHistory}
+                      onclick={() => onNavigateWorkspace("history")}
                       class="text-xs text-primary hover:underline uppercase cursor-pointer"
                     >
-                      View Archive
+                      View History
                     </button>
                   {/if}
                 </div>
@@ -835,10 +581,19 @@
                 class="p-4 bg-surface-container rounded border border-surface-container-high space-y-1 font-mono"
               >
                 <span class="text-xs font-bold text-outline uppercase tracking-wider">
-                  Watchdog Domains
+                  Watchdog Targets
                 </span>
-                <div class="text-xl font-bold text-on-surface">
-                  {monitors.length} Configured
+                <div class="text-xl font-bold text-on-surface flex items-center justify-between">
+                  <span>{monitorsCount} Configured</span>
+                  {#if onNavigateWorkspace}
+                    <button
+                      type="button"
+                      onclick={() => onNavigateWorkspace("watchdog")}
+                      class="text-xs text-primary hover:underline uppercase cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                  {/if}
                 </div>
               </div>
             </div>
@@ -849,10 +604,10 @@
                 class="p-4 bg-error/10 border border-error/30 rounded flex items-center justify-between gap-4 font-mono"
               >
                 <div>
-                  <div class="text-xs font-bold text-error uppercase">Clear Local Scan Archive</div>
+                  <div class="text-xs font-bold text-error uppercase">Clear Saved Scan History</div>
                   <p class="text-[11px] text-outline mt-0.5">
-                    Permanently delete all historical audit reports stored in the local SQLite
-                    database.
+                    Permanently delete all {historyCount} saved security audit reports stored on this
+                    device.
                   </p>
                 </div>
                 <button
@@ -891,7 +646,7 @@
             </div>
           </div>
 
-          <!-- 08/UPDATES TAB -->
+          <!-- 03/UPDATES TAB -->
         {:else if currentTab === "updates"}
           <div class="space-y-6 animate-fade-in">
             <div>
@@ -991,17 +746,69 @@
             </div>
           </div>
         {/if}
+
+        <!-- Compact Quick-Link Cards to Standalone Sidebar Workspaces -->
+        {#if onNavigateWorkspace}
+          <section class="pt-6 border-t border-surface-container-high space-y-3 font-mono">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-outline">
+                Standalone Workspaces
+              </span>
+              <span class="text-[10px] text-outline"> Jump directly to dedicated tool views </span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {#each quickLinks as link (link.id)}
+                {@const Icon = link.icon}
+                <button
+                  type="button"
+                  onclick={() => onNavigateWorkspace(link.id)}
+                  class="p-3 bg-surface-container hover:bg-surface-container-highest border border-surface-container-high rounded text-left transition-colors cursor-pointer group flex flex-col justify-between gap-2"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <Icon class="w-3.5 h-3.5 text-primary shrink-0" />
+                      <span class="text-xs font-bold text-on-surface truncate">{link.title}</span>
+                    </div>
+                    <ArrowUpRight
+                      class="w-3.5 h-3.5 text-outline group-hover:text-primary shrink-0 transition-colors"
+                    />
+                  </div>
+                  <p class="text-[11px] text-outline leading-snug">{link.subtitle}</p>
+                  <span class="text-[10px] text-outline/80 uppercase font-bold">{link.badge}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
       </div>
 
-      <!-- Footer for parameter save/apply -->
-      {#if currentTab === "params" || currentTab === "ports" || currentTab === "wordlists"}
+      <!-- Persistent Save Footer (Always shown on Parameters tab or whenever edits are dirty) -->
+      {#if currentTab === "params" || isDirty}
         <div
-          class="px-6 py-3.5 border-t border-surface-container-high flex items-center justify-between bg-surface-container text-xs font-mono shrink-0"
+          class="px-6 py-3.5 border-t border-surface-container-high flex flex-wrap items-center justify-between gap-3 bg-surface-container text-xs font-mono shrink-0"
         >
-          <span class="text-outline uppercase text-[11px]">
-            Changes apply immediately to subsequent security audits.
-          </span>
+          <div class="flex items-center gap-2 text-[11px] uppercase">
+            {#if isDirty}
+              <AlertTriangle class="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span class="text-amber-400 font-bold">
+                You have unsaved scan parameter changes.
+              </span>
+            {:else}
+              <span class="text-outline">
+                Changes apply immediately to subsequent security audits.
+              </span>
+            {/if}
+          </div>
           <div class="flex items-center gap-2">
+            {#if isDirty}
+              <button
+                type="button"
+                onclick={handleDiscardChanges}
+                class="px-3 py-2 bg-surface-container-lowest hover:bg-surface-container-highest text-on-surface border border-surface-container-high font-bold uppercase rounded text-xs transition-colors cursor-pointer"
+              >
+                Discard
+              </button>
+            {/if}
             <button
               type="button"
               onclick={handleSaveParameters}

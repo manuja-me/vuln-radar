@@ -224,6 +224,19 @@ export interface BatchScanItem {
   error?: string | null;
 }
 
+export interface BatchScanProgressEvent {
+  index: number;
+  completed: number;
+  total: number;
+  item: BatchScanItem;
+}
+
+export interface PathAnalysisProgressEvent {
+  completed: number;
+  total: number;
+  batch: PathProbeResult[];
+}
+
 export type SwissTheme = "swiss-dark" | "swiss-light";
 
 export interface ThemeState {
