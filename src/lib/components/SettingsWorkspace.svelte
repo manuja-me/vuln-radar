@@ -361,7 +361,7 @@
           <Keyboard class="w-3.5 h-3.5" />
           <span>05/SHORTCUTS</span>
         </div>
-        <kbd class="text-[10px] font-mono opacity-70">⌘K</kbd>
+        <kbd class="text-[10px] font-mono">⌘K</kbd>
       </button>
 
       <div class="hidden md:block my-2 border-t border-surface-container-high"></div>
