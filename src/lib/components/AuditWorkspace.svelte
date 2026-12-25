@@ -18,6 +18,7 @@
   import IconButton from "./ui/IconButton.svelte";
   import {
     AlertOctagon,
+    AlertTriangle,
     Check,
     CheckCircle2,
     Database,
@@ -396,6 +397,31 @@
             </select>
           {/snippet}
         </FormField>
+
+        <!-- Scoped Insecure TLS Opt-In -->
+        <label
+          class="flex items-center gap-2 cursor-pointer select-none group {scanOptions.allow_insecure_tls
+            ? 'text-error font-bold'
+            : 'text-on-surface-variant hover:text-on-surface'}"
+          title="Allow invalid or self-signed TLS certificates for the target host only"
+        >
+          <input
+            type="checkbox"
+            bind:checked={scanOptions.allow_insecure_tls}
+            class="sr-only peer"
+          />
+          <span
+            aria-hidden="true"
+            class="focus-ring-indicator w-4 h-4 rounded flex items-center justify-center border transition-colors {scanOptions.allow_insecure_tls
+              ? 'bg-error border-error text-surface-container-lowest'
+              : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
+          >
+            {#if scanOptions.allow_insecure_tls}
+              <Check class="w-2.5 h-2.5 stroke-[3]" />
+            {/if}
+          </span>
+          <span>Insecure TLS</span>
+        </label>
       </div>
 
       <!-- Open Settings -->
@@ -410,6 +436,20 @@
         </button>
       {/if}
     </div>
+
+    {#if scanOptions.allow_insecure_tls}
+      <div
+        role="alert"
+        class="p-2.5 bg-error/10 border border-error/40 rounded flex items-start gap-2 text-xs font-mono text-error animate-fade-in"
+      >
+        <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+        <p class="text-[11px] leading-relaxed">
+          <span class="font-bold uppercase">Insecure TLS Enabled:</span>
+          Certificate validation is bypassed for the target host only. Use only for trusted local or self-signed
+          staging services. Third-party recon remains strictly verified without custom headers.
+        </p>
+      </div>
+    {/if}
   </section>
 
   <!-- INLINE ACTIVE SCAN PROGRESS PANEL -->
@@ -478,12 +518,26 @@
           <div class="text-[10px] font-bold uppercase tracking-wider text-error">
             Audit Execution Failed
           </div>
-          <p class="text-xs text-on-surface-variant break-words leading-relaxed">
+          <p
+            class="text-xs text-on-surface-variant break-words whitespace-pre-line leading-relaxed"
+          >
             {scanError}
           </p>
         </div>
       </div>
       <div class="flex items-center gap-2 flex-wrap shrink-0">
+        {#if scanError.toLowerCase().includes("tls certificate") && onOpenSettings}
+          <button
+            type="button"
+            onclick={() => {
+              onDismissError?.();
+              onOpenSettings();
+            }}
+            class="px-2.5 py-1 bg-surface-container-lowest border border-surface-container-high text-on-surface hover:bg-surface-container font-bold rounded cursor-pointer uppercase text-[10px] transition-colors"
+          >
+            Open TLS Settings (⌘O)
+          </button>
+        {/if}
         <button
           type="button"
           onclick={() => (onRetryScan ? onRetryScan() : onScan())}

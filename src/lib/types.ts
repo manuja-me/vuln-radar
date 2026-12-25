@@ -215,6 +215,7 @@ export interface ScanOptions {
   custom_ports?: string;
   port_timeout_ms?: number;
   wordlist_config?: WordlistConfig;
+  allow_insecure_tls?: boolean;
 }
 
 export interface OpenPort {

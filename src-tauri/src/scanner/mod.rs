@@ -109,6 +109,7 @@ pub struct ScopedHttpClient {
     initial_is_public: bool,
     user_agent: Option<String>,
     default_timeout: Duration,
+    danger_accept_invalid_certs: bool,
 }
 
 impl ScopedHttpClient {
@@ -120,6 +121,7 @@ impl ScopedHttpClient {
             initial_is_public: false,
             user_agent: None,
             default_timeout: Duration::from_secs(10),
+            danger_accept_invalid_certs: false,
         }
     }
 
@@ -138,6 +140,11 @@ impl ScopedHttpClient {
         self
     }
 
+    pub fn with_danger_accept_invalid_certs(mut self, allow_insecure_tls: bool) -> Self {
+        self.danger_accept_invalid_certs = allow_insecure_tls;
+        self
+    }
+
     pub fn with_target_origin(&self, target_origin: Url) -> Self {
         Self {
             client: self.client.clone(),
@@ -146,6 +153,7 @@ impl ScopedHttpClient {
             initial_is_public: self.initial_is_public,
             user_agent: self.user_agent.clone(),
             default_timeout: self.default_timeout,
+            danger_accept_invalid_certs: self.danger_accept_invalid_certs,
         }
     }
 
@@ -186,7 +194,7 @@ impl ScopedHttpClient {
                                     hop_timeout,
                                     self.user_agent.as_deref(),
                                     None,
-                                    true,
+                                    self.danger_accept_invalid_certs,
                                 ) {
                                     allow_custom_headers = allow_custom_headers
                                         && is_same_origin(&sanitized_next, &self.target_origin);
@@ -229,6 +237,51 @@ fn is_local_or_private(host: &str) -> bool {
         .is_some_and(|b| (16..=31).contains(&b))
 }
 
+pub(crate) fn is_tls_error_message(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    lower.contains("certificate")
+        || lower.contains("self-signed")
+        || lower.contains("self signed")
+        || lower.contains("unknown issuer")
+        || lower.contains("untrusted")
+        || lower.contains("verify failed")
+        || lower.contains("x509")
+        || lower.contains("tls")
+        || lower.contains("ssl")
+        || lower.contains("not valid for")
+        || lower.contains("invalid peer certificate")
+}
+
+pub(crate) fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut current = err.source();
+    while let Some(src) = current {
+        let s = src.to_string();
+        if !parts.iter().any(|existing| existing == &s) {
+            parts.push(s);
+        }
+        current = src.source();
+    }
+    parts.join(": ")
+}
+
+pub(crate) fn format_tls_error_guidance(target: &str, details: &str) -> String {
+    format!(
+        "TLS certificate verification failed for {}: {}\n\nTip: The target's TLS certificate could not be verified (it may be self-signed, expired, or issued for a different hostname). Only if you explicitly trust this target (such as a local or internal staging service), enable \"Allow Insecure TLS\" in Scan Options to bypass certificate checks for this target.",
+        target, details
+    )
+}
+
+#[cfg(test)]
+fn build_recon_client(timeout: Duration, user_agent: &str) -> Result<Client, String> {
+    Client::builder()
+        .timeout(timeout)
+        .user_agent(user_agent)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("Failed to initialize third-party recon HTTP client: {}", e))
+}
+
 pub async fn run_scan(
     target_url: &str,
     options: Option<ScanOptions>,
@@ -256,9 +309,10 @@ pub async fn run_scan(
     let mut parsed_url = crate::server::sanitize_url(&candidate_url)
         .map_err(|e| format!("Target URL rejected: {}", e))?;
 
-    // 2. Build SSRF-guarded request configuration & support self-signed backend certs
+    // 2. Build SSRF-guarded request configuration (strict TLS by default, explicit opt-in for self-signed targets)
     let timeout_secs = opts.timeout_seconds.unwrap_or(15).clamp(2, 120);
     let timeout = Duration::from_secs(timeout_secs);
+    let allow_insecure_tls = opts.allow_insecure_tls.unwrap_or(false);
     let user_agent_str = opts.user_agent.unwrap_or_else(|| {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 VulnRadar/1.0".to_string()
     });
@@ -277,7 +331,7 @@ pub async fn run_scan(
         user_agent: Some(user_agent_str.clone()),
         custom_headers: custom_header_map,
         max_redirects: 5,
-        danger_accept_invalid_certs: true, // Allows auditing backend microservices and self-signed dev/staging servers
+        danger_accept_invalid_certs: allow_insecure_tls,
     };
 
     let mut start_time = Instant::now();
@@ -289,6 +343,9 @@ pub async fn run_scan(
             return Err(policy_err);
         }
         Err(crate::ssrf::SsrfFetchError::Transport(err)) => {
+            if is_tls_error_message(&err) {
+                return Err(format_tls_error_guidance(&candidate_url, &err));
+            }
             // If the connection failed on https:// and user did not explicitly force https://,
             // retry on http:// (essential for backend servers, local APIs, and microservices),
             // still enforcing full URL sanitization, DNS/IP validation, and redirect guards.
@@ -328,7 +385,7 @@ pub async fn run_scan(
         timeout,
         Some(&user_agent_str),
         None,
-        true,
+        allow_insecure_tls,
     )
     .map_err(|e| e.to_string())?;
 
@@ -340,7 +397,8 @@ pub async fn run_scan(
     let target_client = ScopedHttpClient::new(pinned_client, parsed_url.clone(), scoped_headers)
         .with_public_origin(validated.final_target.is_public)
         .with_user_agent(Some(user_agent_str.clone()))
-        .with_timeout(timeout);
+        .with_timeout(timeout)
+        .with_danger_accept_invalid_certs(allow_insecure_tls);
 
     let response = validated.response;
 
@@ -794,6 +852,36 @@ mod tests {
             dep_findings[0].repro_command.as_deref(),
             Some(r#"curl -s -k -L "https://example.com/""#)
         );
+    }
+
+    #[test]
+    fn test_tls_error_message_detection() {
+        assert!(is_tls_error_message(
+            "certificate verify failed: self-signed certificate"
+        ));
+        assert!(is_tls_error_message(
+            "invalid peer certificate: UnknownIssuer"
+        ));
+        assert!(is_tls_error_message(
+            "The certificate was not valid for name example.com"
+        ));
+        assert!(!is_tls_error_message("connection refused"));
+        assert!(!is_tls_error_message("operation timed out"));
+    }
+
+    #[test]
+    fn test_http_client_builders_succeed() {
+        assert!(!crate::ssrf::SafeRequestConfig::default().danger_accept_invalid_certs);
+
+        let recon = build_recon_client(Duration::from_secs(10), "VulnRadar/1.0");
+        assert!(recon.is_ok());
+
+        let scoped = ScopedHttpClient::new(
+            recon.unwrap(),
+            Url::parse("https://example.com").unwrap(),
+            HeaderMap::new(),
+        );
+        assert!(!scoped.danger_accept_invalid_certs);
     }
 
     #[test]
