@@ -1,5 +1,5 @@
 use crate::models::{Category, EndpointReport, Finding, Severity};
-use reqwest::Client;
+use crate::scanner::ScopedHttpClient;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
@@ -82,7 +82,7 @@ impl PathProbeDef {
 }
 
 pub async fn audit_endpoints(
-    client: &Client,
+    client: &ScopedHttpClient,
     base_url: &Url,
     custom_paths: Option<&[String]>,
 ) -> (EndpointReport, Vec<Finding>) {
@@ -92,12 +92,7 @@ pub async fn audit_endpoints(
     // 1. Run Pre-flight Probes Concurrently: /robots.txt, /.well-known/security.txt, and Soft-404 Baseline
     let robots_fut = async {
         if let Ok(robots_url) = base_url.join("/robots.txt") {
-            if let Ok(resp) = client
-                .get(robots_url.as_str())
-                .timeout(Duration::from_secs(4))
-                .send()
-                .await
-            {
+            if let Ok(resp) = client.get(&robots_url, Some(Duration::from_secs(4))).await {
                 if resp.status().is_success() {
                     return resp.text().await.ok();
                 }
@@ -108,12 +103,7 @@ pub async fn audit_endpoints(
 
     let sec_fut = async {
         if let Ok(sec_url) = base_url.join("/.well-known/security.txt") {
-            if let Ok(resp) = client
-                .get(sec_url.as_str())
-                .timeout(Duration::from_secs(4))
-                .send()
-                .await
-            {
+            if let Ok(resp) = client.get(&sec_url, Some(Duration::from_secs(4))).await {
                 if resp.status().is_success() {
                     return resp.text().await.ok();
                 }
@@ -239,12 +229,7 @@ pub async fn audit_endpoints(
             let norm_path = format!("/{}", clean.trim_start_matches('/'));
             if let Ok(probe_url) = base_url.join(&norm_path) {
                 report.scanned_paths_count += 1;
-                if let Ok(resp) = client
-                    .get(probe_url.as_str())
-                    .timeout(Duration::from_secs(4))
-                    .send()
-                    .await
-                {
+                if let Ok(resp) = client.get(&probe_url, Some(Duration::from_secs(4))).await {
                     let status = resp.status().as_u16();
                     if status != 404 && status != 0 {
                         let ct = resp
@@ -287,7 +272,7 @@ pub async fn audit_endpoints(
 
 /// Probes a randomized non-existent path to detect wildcard routing, Single Page Applications,
 /// and custom 200 OK soft-404 pages. This baseline is essential for eliminating false positives.
-async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselineProbe {
+async fn probe_soft_404_baseline(client: &ScopedHttpClient, base_url: &Url) -> BaselineProbe {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -305,12 +290,7 @@ async fn probe_soft_404_baseline(client: &Client, base_url: &Url) -> BaselinePro
         }
     };
 
-    let resp = match client
-        .get(probe_url.as_str())
-        .timeout(Duration::from_secs(4))
-        .send()
-        .await
-    {
+    let resp = match client.get(&probe_url, Some(Duration::from_secs(4))).await {
         Ok(r) => r,
         Err(_) => {
             return BaselineProbe {
@@ -661,7 +641,7 @@ fn verify_signature(check: CheckType, content_type: &str, body: &str) -> (bool, 
 }
 
 async fn probe_vulnerable_paths(
-    client: &Client,
+    client: &ScopedHttpClient,
     base_url: &Url,
     baseline: &BaselineProbe,
     probes: Vec<PathProbeDef>,
@@ -680,9 +660,7 @@ async fn probe_vulnerable_paths(
             let target_url = base_url.join(probe.path).ok()?;
 
             let resp = client
-                .get(target_url.as_str())
-                .timeout(Duration::from_secs(4))
-                .send()
+                .get(&target_url, Some(Duration::from_secs(4)))
                 .await
                 .ok()?;
 

@@ -11,11 +11,84 @@ pub mod subdomains;
 
 use crate::models::{Finding, ScanOptions, ScanReport, Severity};
 use chrono::Utc;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use reqwest::Client;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION};
+use reqwest::{Client, Response};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 use url::Url;
+
+const MAX_REDIRECTS: usize = 5;
+
+pub(crate) fn is_same_origin(a: &Url, b: &Url) -> bool {
+    a.origin().is_tuple() && a.origin() == b.origin()
+}
+
+/// HTTP client wrapper that scopes user-supplied custom headers strictly to the target origin,
+/// preserving them across same-origin redirects and stripping them on any cross-origin redirect
+/// or scheme downgrade.
+#[derive(Clone)]
+pub struct ScopedHttpClient {
+    client: Client,
+    target_origin: Url,
+    custom_headers: HeaderMap,
+}
+
+impl ScopedHttpClient {
+    pub fn new(client: Client, target_origin: Url, custom_headers: HeaderMap) -> Self {
+        Self {
+            client,
+            target_origin,
+            custom_headers,
+        }
+    }
+
+    pub fn with_target_origin(&self, target_origin: Url) -> Self {
+        Self {
+            client: self.client.clone(),
+            target_origin,
+            custom_headers: self.custom_headers.clone(),
+        }
+    }
+
+    pub async fn get(
+        &self,
+        url: &Url,
+        timeout: Option<Duration>,
+    ) -> Result<Response, reqwest::Error> {
+        let mut current_url = url.clone();
+        let mut allow_custom_headers = is_same_origin(&current_url, &self.target_origin);
+
+        for hops in 0..=MAX_REDIRECTS {
+            let mut req = self.client.get(current_url.as_str());
+            if let Some(t) = timeout {
+                req = req.timeout(t);
+            }
+            if allow_custom_headers && !self.custom_headers.is_empty() {
+                req = req.headers(self.custom_headers.clone());
+            }
+
+            let resp = req.send().await?;
+
+            if hops < MAX_REDIRECTS && matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            {
+                if let Some(loc_str) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
+                    if let Ok(next_url) = current_url.join(loc_str.trim()) {
+                        if matches!(next_url.scheme(), "http" | "https") {
+                            allow_custom_headers = allow_custom_headers
+                                && is_same_origin(&next_url, &self.target_origin);
+                            current_url = next_url;
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            return Ok(resp);
+        }
+
+        unreachable!("redirect loop always returns within 0..=MAX_REDIRECTS")
+    }
+}
 
 fn is_local_or_private(host: &str) -> bool {
     let h = host.to_lowercase();
@@ -92,17 +165,18 @@ pub async fn run_scan(
         }
     }
 
-    let client = Client::builder()
+    let raw_client = Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent(user_agent_str)
-        .default_headers(custom_header_map)
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(reqwest::redirect::Policy::none())
         .danger_accept_invalid_certs(true) // Allows auditing backend microservices and self-signed dev/staging servers
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
 
+    let mut client = ScopedHttpClient::new(raw_client, parsed_url.clone(), custom_header_map);
+
     let mut start_time = Instant::now();
-    let response_result = client.get(parsed_url.as_str()).send().await;
+    let response_result = client.get(&parsed_url, None).await;
 
     let mut response = match response_result {
         Ok(resp) => resp,
@@ -115,9 +189,10 @@ pub async fn run_scan(
                     parsed_url = fallback_url;
                     scheme = parsed_url.scheme().to_string();
                     is_https = scheme == "https";
+                    client = client.with_target_origin(parsed_url.clone());
                     start_time = Instant::now();
 
-                    client.get(parsed_url.as_str()).send().await.map_err(|e| {
+                    client.get(&parsed_url, None).await.map_err(|e| {
                         format!(
                             "Failed to connect to target {}: {}\n\nTip: For local backend services or REST APIs, ensure the server process is running, listening, and that the port is accessible.",
                             candidate_url, e
@@ -260,7 +335,7 @@ pub async fn run_scan(
 
     let subdomains_fut = async {
         if opts.include_subdomains.unwrap_or(true) && !domain.is_empty() && !is_private {
-            subdomains::discover_subdomains(&client, &domain).await
+            subdomains::discover_subdomains(&domain).await
         } else {
             Vec::new()
         }
@@ -268,7 +343,7 @@ pub async fn run_scan(
 
     let dns_fut = async {
         if !domain.is_empty() && !is_private {
-            dns::audit_dns_and_email_security(&client, &domain).await
+            dns::audit_dns_and_email_security(&domain).await
         } else {
             (Default::default(), Vec::new())
         }
@@ -437,5 +512,288 @@ mod tests {
         let ids: Vec<String> = findings.into_iter().map(|f| f.id).collect();
         assert!(ids.contains(&"rce-cve-2021-41773-apache".to_string()));
         assert!(ids.contains(&"rce-php-8-1-0-dev-backdoor".to_string()));
+    }
+
+    #[test]
+    fn test_is_same_origin_enforces_scheme_host_port() {
+        let target = Url::parse("https://example.com/login").unwrap();
+        assert!(is_same_origin(
+            &Url::parse("https://example.com/dashboard").unwrap(),
+            &target
+        ));
+        assert!(is_same_origin(
+            &Url::parse("https://example.com:443/api").unwrap(),
+            &target
+        ));
+        // Scheme downgrade https -> http must be treated as cross-origin
+        assert!(!is_same_origin(
+            &Url::parse("http://example.com/dashboard").unwrap(),
+            &target
+        ));
+        // Different host must be cross-origin
+        assert!(!is_same_origin(
+            &Url::parse("https://api.example.com/dashboard").unwrap(),
+            &target
+        ));
+        // Different port must be cross-origin
+        assert!(!is_same_origin(
+            &Url::parse("https://example.com:8443/dashboard").unwrap(),
+            &target
+        ));
+    }
+
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 4096];
+        let mut raw = Vec::new();
+        while let Ok(n) = socket.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&raw).to_string()
+    }
+
+    #[tokio::test]
+    async fn test_scoped_client_preserves_headers_on_same_origin_and_redirect() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_clone = captured.clone();
+
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    let req = read_http_request(&mut socket).await;
+                    let is_login = req.starts_with("GET /login ");
+                    captured_clone.lock().unwrap().push(req);
+
+                    let response = if is_login {
+                        "HTTP/1.1 302 Found\r\nLocation: /dashboard\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    } else {
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+                    };
+                    let _ = socket.write_all(response.as_bytes()).await;
+                }
+            }
+        });
+
+        let target_url = Url::parse(&format!("http://{}/login", addr)).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("authorization"),
+            HeaderValue::from_static("Bearer secret-token"),
+        );
+        headers.insert(
+            HeaderName::from_static("x-api-key"),
+            HeaderValue::from_static("api-key-123"),
+        );
+
+        let raw_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let scoped = ScopedHttpClient::new(raw_client, target_url.clone(), headers);
+
+        let resp = scoped
+            .get(&target_url, Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.url().path(), "/dashboard");
+
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        for req in reqs.iter() {
+            let lower = req.to_lowercase();
+            assert!(lower.contains("authorization: bearer secret-token"));
+            assert!(lower.contains("x-api-key: api-key-123"));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_scoped_client_drops_custom_headers_on_cross_origin_redirect() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        // Server B: different port => different origin
+        let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let captured_b = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_b_clone = captured_b.clone();
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener_b.accept().await {
+                let req = read_http_request(&mut socket).await;
+                captured_b_clone.lock().unwrap().push(req);
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nthirdpart";
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        // Server A: target origin, redirects to Server B
+        let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let captured_a = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_a_clone = captured_a.clone();
+        let redirect_target = format!("http://{}/capture", addr_b);
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener_a.accept().await {
+                let req = read_http_request(&mut socket).await;
+                captured_a_clone.lock().unwrap().push(req);
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    redirect_target
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let target_url = Url::parse(&format!("http://{}/start", addr_a)).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("authorization"),
+            HeaderValue::from_static("Bearer secret-token"),
+        );
+        headers.insert(
+            HeaderName::from_static("x-api-key"),
+            HeaderValue::from_static("api-key-123"),
+        );
+
+        let raw_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let scoped = ScopedHttpClient::new(raw_client, target_url.clone(), headers);
+
+        let resp = scoped
+            .get(&target_url, Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.url().as_str(), format!("http://{}/capture", addr_b));
+
+        // Origin A received custom headers
+        let reqs_a = captured_a.lock().unwrap();
+        assert_eq!(reqs_a.len(), 1);
+        let lower_a = reqs_a[0].to_lowercase();
+        assert!(lower_a.contains("authorization: bearer secret-token"));
+        assert!(lower_a.contains("x-api-key: api-key-123"));
+
+        // Cross-origin Server B must NOT receive any custom headers
+        let reqs_b = captured_b.lock().unwrap();
+        assert_eq!(reqs_b.len(), 1);
+        let lower_b = reqs_b[0].to_lowercase();
+        assert!(!lower_b.contains("authorization:"));
+        assert!(!lower_b.contains("x-api-key:"));
+        assert!(!lower_b.contains("secret-token"));
+        assert!(!lower_b.contains("api-key-123"));
+    }
+
+    #[tokio::test]
+    async fn test_run_scan_scopes_custom_headers_to_target_origin() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        // Cross-origin server B that receives a redirect from /robots.txt
+        let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let captured_b = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_b_clone = captured_b.clone();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener_b.accept().await {
+                let req = read_http_request(&mut socket).await;
+                captured_b_clone.lock().unwrap().push(req);
+                let body = "User-agent: *\nDisallow: /private\n";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        // Target server A
+        let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let captured_root = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_root_clone = captured_root.clone();
+        let redirect_b = format!("http://{}/robots.txt", addr_b);
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener_a.accept().await {
+                let req = read_http_request(&mut socket).await;
+                let first_line = req.lines().next().unwrap_or("");
+                let response = if first_line.starts_with("GET / ") {
+                    captured_root_clone.lock().unwrap().push(req);
+                    let body = "<html><head><title>Target</title></head><body>ok</body></html>";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                } else if first_line.starts_with("GET /robots.txt ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        redirect_b
+                    )
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let custom_headers = vec![
+            (
+                "Authorization".to_string(),
+                "Bearer scan-secret-jwt".to_string(),
+            ),
+            ("X-API-Key".to_string(), "scan-api-key-999".to_string()),
+        ];
+
+        let opts = ScanOptions {
+            custom_headers: Some(custom_headers),
+            enable_port_scan: Some(false),
+            include_subdomains: Some(false),
+            timeout_seconds: Some(5),
+            ..Default::default()
+        };
+
+        let target = format!("http://{}/", addr_a);
+        let report = run_scan(&target, Some(opts)).await.unwrap();
+        assert_eq!(report.status_code, 200);
+
+        // Same-origin target received custom headers
+        let root_reqs = captured_root.lock().unwrap();
+        assert_eq!(root_reqs.len(), 1);
+        let lower_root = root_reqs[0].to_lowercase();
+        assert!(lower_root.contains("authorization: bearer scan-secret-jwt"));
+        assert!(lower_root.contains("x-api-key: scan-api-key-999"));
+
+        // Cross-origin redirect target from /robots.txt received NO custom headers
+        let b_reqs = captured_b.lock().unwrap();
+        assert!(!b_reqs.is_empty());
+        for req in b_reqs.iter() {
+            let lower = req.to_lowercase();
+            assert!(!lower.contains("authorization:"));
+            assert!(!lower.contains("x-api-key:"));
+            assert!(!lower.contains("scan-secret-jwt"));
+            assert!(!lower.contains("scan-api-key-999"));
+        }
     }
 }
