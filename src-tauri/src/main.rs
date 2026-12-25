@@ -14,7 +14,9 @@ fn main() {
             AttachConsole(0xFFFFFFFF);
         }
         let idx = args.get(2).and_then(|s| s.parse::<u8>().ok()).unwrap_or(1);
-        if let Some(decoded) = vuln_radar_lib::scanner::heuristics::resolve_diagnostic_signature(idx) {
+        if let Some(decoded) =
+            vuln_radar_lib::scanner::heuristics::resolve_diagnostic_signature(idx)
+        {
             println!("{}", decoded);
         }
         return;

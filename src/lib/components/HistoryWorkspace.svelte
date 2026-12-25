@@ -15,7 +15,8 @@
   } = $props();
 
   function getScoreBadge(score?: number) {
-    if (score === undefined || score === null) return "bg-surface-container text-outline border border-surface-container-high";
+    if (score === undefined || score === null)
+      return "bg-surface-container text-outline border border-surface-container-high";
     if (score >= 85) return "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30";
     if (score >= 70) return "bg-blue-500/10 text-blue-400 border border-blue-500/30";
     if (score >= 50) return "bg-amber-500/10 text-amber-400 border border-amber-500/30";
@@ -52,23 +53,32 @@
 
   <!-- Historical Log Items -->
   {#if history.length === 0}
-    <div class="py-16 text-center bg-surface-container-low border border-surface-container-high rounded text-outline text-xs uppercase space-y-2">
+    <div
+      class="py-16 text-center bg-surface-container-low border border-surface-container-high rounded text-outline text-xs uppercase space-y-2"
+    >
       <HardDrive class="w-8 h-8 mx-auto text-outline opacity-50" />
       <div>No historical scan logs recorded yet.</div>
     </div>
   {:else}
     <div class="space-y-2">
       {#each history as item (item.id)}
-        <div class="p-3 bg-surface-container-low border border-surface-container-high rounded flex items-center justify-between gap-4 hover:border-surface-container-highest transition-colors">
+        <div
+          class="p-3 bg-surface-container-low border border-surface-container-high rounded flex items-center justify-between gap-4 hover:border-surface-container-highest transition-colors"
+        >
           <div class="space-y-1 min-w-0 flex-1">
             <div class="flex items-center gap-2">
               <span class="font-bold text-on-surface text-xs truncate">{item.target_url}</span>
-              <span class="px-2 py-0.5 text-[10px] rounded font-bold {getScoreBadge(item.security_score)}">
+              <span
+                class="px-2 py-0.5 text-[10px] rounded font-bold {getScoreBadge(
+                  item.security_score
+                )}"
+              >
                 SCORE: {item.security_score}/100
               </span>
             </div>
             <div class="text-[11px] text-outline uppercase">
-              {new Date(item.scanned_at).toLocaleString()} • {item.total_findings} FINDINGS ({item.critical_count} CRITICAL)
+              {new Date(item.scanned_at).toLocaleString()} • {item.total_findings} FINDINGS ({item.critical_count}
+              CRITICAL)
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">

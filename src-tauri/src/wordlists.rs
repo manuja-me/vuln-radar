@@ -14,7 +14,9 @@ pub fn get_predefined_records() -> Vec<WordlistRecord> {
         id: "common_paths".to_string(),
         name: "Common Web Paths & Administration".to_string(),
         category: "paths".to_string(),
-        description: "High-value administrative routes, login portals, dashboards, and control consoles.".to_string(),
+        description:
+            "High-value administrative routes, login portals, dashboards, and control consoles."
+                .to_string(),
         paths: vec![
             "/admin".to_string(),
             "/admin/login".to_string(),
@@ -51,7 +53,9 @@ pub fn get_predefined_records() -> Vec<WordlistRecord> {
         id: "directory_names".to_string(),
         name: "Directory & Folder Names".to_string(),
         category: "directories".to_string(),
-        description: "Typical server subdirectories, static asset storage, test folders, and staging paths.".to_string(),
+        description:
+            "Typical server subdirectories, static asset storage, test folders, and staging paths."
+                .to_string(),
         paths: vec![
             "/backup/".to_string(),
             "/config/".to_string(),
@@ -88,7 +92,9 @@ pub fn get_predefined_records() -> Vec<WordlistRecord> {
         id: "sensitive_files".to_string(),
         name: "Sensitive Files & Dotfiles".to_string(),
         category: "files".to_string(),
-        description: "Environment secret files, version control metadata, credentials, and config dotfiles.".to_string(),
+        description:
+            "Environment secret files, version control metadata, credentials, and config dotfiles."
+                .to_string(),
         paths: vec![
             "/.env".to_string(),
             "/.env.local".to_string(),
@@ -124,7 +130,8 @@ pub fn get_predefined_records() -> Vec<WordlistRecord> {
         id: "backup_archives".to_string(),
         name: "Database Dumps & Backup Archives".to_string(),
         category: "backups".to_string(),
-        description: "SQL database dumps, compressed site backups, and old configuration files.".to_string(),
+        description: "SQL database dumps, compressed site backups, and old configuration files."
+            .to_string(),
         paths: vec![
             "/backup.sql".to_string(),
             "/dump.sql".to_string(),
@@ -152,7 +159,9 @@ pub fn get_predefined_records() -> Vec<WordlistRecord> {
         id: "api_documentation".to_string(),
         name: "API & Specification Endpoints".to_string(),
         category: "api".to_string(),
-        description: "OpenAPI, Swagger specifications, GraphQL explorer endpoints, and developer API routes.".to_string(),
+        description:
+            "OpenAPI, Swagger specifications, GraphQL explorer endpoints, and developer API routes."
+                .to_string(),
         paths: vec![
             "/swagger.json".to_string(),
             "/swagger/v1/swagger.json".to_string(),
@@ -305,7 +314,10 @@ pub fn ensure_wordlist_dir(app_data_dir: &Path) -> io::Result<PathBuf> {
 
 /// Saves wordlist paths to a .txt file on the filesystem
 pub fn save_to_filesystem(dir: &Path, id: &str, paths: &[String]) -> io::Result<PathBuf> {
-    let filename = format!("{}.txt", id.replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_"));
+    let filename = format!(
+        "{}.txt",
+        id.replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_")
+    );
     let target_path = dir.join(filename);
     let content = paths.join("\n");
     fs::write(&target_path, content)?;
@@ -332,7 +344,10 @@ pub fn read_from_filesystem(file_path: &Path) -> io::Result<Vec<String>> {
 
 /// Deletes a wordlist file from the filesystem directory
 pub fn delete_from_filesystem(dir: &Path, id: &str) -> io::Result<()> {
-    let filename = format!("{}.txt", id.replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_"));
+    let filename = format!(
+        "{}.txt",
+        id.replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_")
+    );
     let target_path = dir.join(filename);
     if target_path.exists() {
         fs::remove_file(target_path)?;
@@ -364,7 +379,8 @@ mod tests {
         };
         let list = generate_dynamic_wordlist(&params);
         assert!(!list.is_empty());
-        assert!(list.iter().any(|p| p.ends_with(".json") || p.contains("api")));
+        assert!(list
+            .iter()
+            .any(|p| p.ends_with(".json") || p.contains("api")));
     }
 }
-

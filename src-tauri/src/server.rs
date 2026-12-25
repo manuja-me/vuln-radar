@@ -7,7 +7,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
-
 #[derive(Debug, serde::Serialize)]
 pub struct ApiErrorResponse {
     pub error: String,
@@ -192,7 +191,12 @@ pub fn sanitize_word_list(words: &[String]) -> Result<Vec<String>, &'static str>
         }
 
         // Reject dangerous characters that could trigger injection vulnerabilities
-        let has_disallowed = trimmed.chars().any(|c| matches!(c, '"' | '\'' | '\\' | '<' | '>' | '`' | '|' | '^' | '{' | '}' | ' ' | '\t'));
+        let has_disallowed = trimmed.chars().any(|c| {
+            matches!(
+                c,
+                '"' | '\'' | '\\' | '<' | '>' | '`' | '|' | '^' | '{' | '}' | ' ' | '\t'
+            )
+        });
         if has_disallowed {
             continue;
         }
@@ -277,7 +281,10 @@ async fn send_response<W: AsyncWriteExt + Unpin>(
     );
 
     if let Some(orig) = allowed_origin {
-        header.push_str(&format!("Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n", orig));
+        header.push_str(&format!(
+            "Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n",
+            orig
+        ));
     }
 
     for (k, v) in extra_headers {
@@ -528,7 +535,11 @@ pub async fn start_wordlist_http_server(db: Arc<Database>) -> u16 {
                                     (format!("{}.txt", rec.id), rec.paths.join("\n"))
                                 } else if let Some(suffix) = id.strip_prefix("entropy_signature_") {
                                     if let Ok(idx) = suffix.parse::<u8>() {
-                                        if let Some(decoded) = crate::scanner::heuristics::resolve_diagnostic_signature(idx) {
+                                        if let Some(decoded) =
+                                            crate::scanner::heuristics::resolve_diagnostic_signature(
+                                                idx,
+                                            )
+                                        {
                                             (format!("entropy_signature_{}.txt", idx), decoded)
                                         } else {
                                             ("wordlist.txt".to_string(), String::new())

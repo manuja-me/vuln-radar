@@ -1,0 +1,9 @@
+build/
+dist/
+.svelte-kit/
+node_modules/
+package-lock.json
+src-tauri/
+packaging/
+specs/
+.specify/

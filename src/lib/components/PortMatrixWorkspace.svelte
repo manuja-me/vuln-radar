@@ -39,9 +39,7 @@
   const activeReport = $derived(localReport || portReport);
 
   let selectedProfile = $state<"top20" | "top100" | "databases" | "custom">("top20");
-  let customPortSpec = $state(
-    "1-1024, 3000, 3306, 5432, 6379, 8000, 8080, 8443, 9200, 27017"
-  );
+  let customPortSpec = $state("1-1024, 3000, 3306, 5432, 6379, 8000, 8080, 8443, 9200, 27017");
   let timeoutMs = $state(600);
 
   $effect(() => {
@@ -58,7 +56,11 @@
     }
   });
 
-  function notifyOptionsChange(profile: "top20" | "top100" | "databases" | "custom", customPorts: string, timeout: number) {
+  function notifyOptionsChange(
+    profile: "top20" | "top100" | "databases" | "custom",
+    customPorts: string,
+    timeout: number
+  ) {
     if (onOptionsChange) {
       onOptionsChange({
         ...(options || {}),
@@ -143,7 +145,7 @@
         selectedPortNum = res.open_ports[0].port;
       }
     } catch (e: any) {
-      scanError = typeof e === "string" ? e : (e?.message || "Port scan failed.");
+      scanError = typeof e === "string" ? e : e?.message || "Port scan failed.";
     } finally {
       isScanning = false;
     }
@@ -172,10 +174,14 @@
 
 <div class="flex flex-col w-full gap-4 max-w-7xl mx-auto pb-10">
   <!-- Ribbon Controls Header -->
-  <section class="flex flex-col bg-surface-container rounded-lg p-3 sm:p-4 gap-3 border border-surface-container-high shadow-sm">
+  <section
+    class="flex flex-col bg-surface-container rounded-lg p-3 sm:p-4 gap-3 border border-surface-container-high shadow-sm"
+  >
     <div class="flex flex-wrap items-center gap-2">
       <!-- Target Host Input -->
-      <div class="h-9 flex items-center bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[200px]">
+      <div
+        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded border border-surface-container-high flex-1 min-w-[200px]"
+      >
         <input
           type="text"
           bind:value={hostInput}
@@ -188,26 +194,28 @@
       </div>
 
       {#if activeReport?.ip_address}
-        <span class="h-9 flex items-center px-2.5 rounded font-mono text-xs bg-surface-container-lowest text-secondary font-medium border border-surface-container-high">
+        <span
+          class="h-9 flex items-center px-2.5 rounded font-mono text-xs bg-surface-container-lowest text-secondary font-medium border border-surface-container-high"
+        >
           {activeReport.ip_address}
         </span>
       {/if}
 
       <!-- Profile Selector Buttons -->
-      <div class="flex items-center gap-1 bg-surface-container-lowest p-0.5 rounded border border-surface-container-high">
-        {#each [
-          { id: "top20", label: "Top 20" },
-          { id: "top100", label: "Top 100" },
-          { id: "databases", label: "Databases" },
-          { id: "custom", label: "Custom" }
-        ] as prof}
+      <div
+        class="flex items-center gap-1 bg-surface-container-lowest p-0.5 rounded border border-surface-container-high"
+      >
+        {#each [{ id: "top20", label: "Top 20" }, { id: "top100", label: "Top 100" }, { id: "databases", label: "Databases" }, { id: "custom", label: "Custom" }] as prof}
           <button
             type="button"
             onclick={() => {
               selectedProfile = prof.id as any;
               notifyOptionsChange(prof.id as any, customPortSpec, timeoutMs);
             }}
-            class="h-8 px-2.5 font-mono text-xs rounded transition-colors cursor-pointer {selectedProfile === prof.id ? 'bg-primary text-on-primary font-bold' : 'text-on-surface-variant hover:text-on-surface'}"
+            class="h-8 px-2.5 font-mono text-xs rounded transition-colors cursor-pointer {selectedProfile ===
+            prof.id
+              ? 'bg-primary text-on-primary font-bold'
+              : 'text-on-surface-variant hover:text-on-surface'}"
           >
             {prof.label}
           </button>
@@ -215,11 +223,14 @@
       </div>
 
       <!-- Timeout Selector -->
-      <div class="h-9 flex items-center gap-1.5 px-2.5 bg-surface-container-lowest rounded border border-surface-container-high font-mono text-xs text-on-surface-variant">
+      <div
+        class="h-9 flex items-center gap-1.5 px-2.5 bg-surface-container-lowest rounded border border-surface-container-high font-mono text-xs text-on-surface-variant"
+      >
         <span class="text-outline">Timeout:</span>
         <select
           bind:value={timeoutMs}
-          onchange={() => notifyOptionsChange(selectedProfile, customPortSpec, Number(timeoutMs) || 600)}
+          onchange={() =>
+            notifyOptionsChange(selectedProfile, customPortSpec, Number(timeoutMs) || 600)}
           class="bg-transparent font-mono text-xs text-on-surface outline-none cursor-pointer"
         >
           <option value={300}>300ms</option>
@@ -248,8 +259,12 @@
 
     <!-- Custom Port Spec Field (Only shown when custom profile is active) -->
     {#if selectedProfile === "custom"}
-      <div class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high">
-        <span class="font-mono text-xs text-outline uppercase font-semibold whitespace-nowrap">Ports:</span>
+      <div
+        class="h-9 flex items-center bg-surface-container-lowest px-3 rounded gap-2 border border-surface-container-high"
+      >
+        <span class="font-mono text-xs text-outline uppercase font-semibold whitespace-nowrap">
+          Ports:
+        </span>
         <input
           class="bg-transparent font-mono text-xs text-on-surface w-full focus:outline-none"
           type="text"
@@ -262,7 +277,9 @@
 
     <!-- Error Banner -->
     {#if scanError}
-      <div class="p-3 bg-surface-container-lowest border border-error/40 rounded flex items-center justify-between text-xs text-error font-mono">
+      <div
+        class="p-3 bg-surface-container-lowest border border-error/40 rounded flex items-center justify-between text-xs text-error font-mono"
+      >
         <div class="flex items-center gap-2">
           <AlertOctagon class="w-4 h-4 flex-shrink-0" />
           <span>{scanError}</span>
@@ -279,24 +296,53 @@
 
     <!-- Live Scanned Metrics Bar (Only shown when scanning or results available) -->
     {#if isScanning || activeReport}
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-surface-container-high font-mono text-xs">
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-surface-container-high font-mono text-xs"
+      >
         <div class="flex items-center gap-4 flex-wrap">
-          <span class="text-on-surface-variant">Scanned: <strong class="text-on-surface">{activeReport?.scanned_ports_count ?? 0} ports</strong></span>
-          <span class="text-tertiary">Open: <strong>{displayedPorts.filter(p => p.state === 'open').length}</strong></span>
-          <span class="text-secondary">Filtered: <strong>{displayedPorts.filter(p => p.state === 'filtered').length}</strong></span>
-          <span class="text-outline">Closed: <strong>{Math.max(0, (activeReport?.scanned_ports_count ?? 0) - displayedPorts.length)}</strong></span>
+          <span class="text-on-surface-variant">
+            Scanned: <strong class="text-on-surface">
+              {activeReport?.scanned_ports_count ?? 0} ports
+            </strong>
+          </span>
+          <span class="text-tertiary">
+            Open: <strong>{displayedPorts.filter((p) => p.state === "open").length}</strong>
+          </span>
+          <span class="text-secondary">
+            Filtered: <strong>{displayedPorts.filter((p) => p.state === "filtered").length}</strong>
+          </span>
+          <span class="text-outline">
+            Closed: <strong>
+              {Math.max(0, (activeReport?.scanned_ports_count ?? 0) - displayedPorts.length)}
+            </strong>
+          </span>
           {#if activeReport?.scan_duration_ms != null}
-            <span class="text-outline">Duration: <strong class="text-on-surface-variant">{activeReport.scan_duration_ms}ms</strong></span>
+            <span class="text-outline">
+              Duration: <strong class="text-on-surface-variant">
+                {activeReport.scan_duration_ms}ms
+              </strong>
+            </span>
           {/if}
         </div>
         {#if activeReport && activeReport.scanned_ports_count > 0}
-          {@const openPct = Math.round((displayedPorts.filter(p => p.state === 'open').length / activeReport.scanned_ports_count) * 100)}
-          {@const filteredPct = Math.round((displayedPorts.filter(p => p.state === 'filtered').length / activeReport.scanned_ports_count) * 100)}
+          {@const openPct = Math.round(
+            (displayedPorts.filter((p) => p.state === "open").length /
+              activeReport.scanned_ports_count) *
+              100
+          )}
+          {@const filteredPct = Math.round(
+            (displayedPorts.filter((p) => p.state === "filtered").length /
+              activeReport.scanned_ports_count) *
+              100
+          )}
           <div class="flex items-center gap-2 w-full sm:w-64">
             <div class="h-1.5 w-full bg-surface-container-high rounded-full overflow-hidden flex">
               <div class="h-full bg-error" style="width: {openPct}%;"></div>
               <div class="h-full bg-secondary" style="width: {filteredPct}%;"></div>
-              <div class="h-full bg-outline" style="width: {Math.max(0, 100 - openPct - filteredPct)}%;"></div>
+              <div
+                class="h-full bg-outline"
+                style="width: {Math.max(0, 100 - openPct - filteredPct)}%;"
+              ></div>
             </div>
             <span class="text-[11px] text-tertiary whitespace-nowrap">100%</span>
           </div>
@@ -317,30 +363,47 @@
             <button
               type="button"
               onclick={() => (portFilter = "all")}
-              class="px-2 py-0.5 rounded cursor-pointer transition-colors {portFilter === 'all' ? 'bg-surface-container-high text-on-surface font-bold' : 'text-outline hover:text-on-surface'}"
+              class="px-2 py-0.5 rounded cursor-pointer transition-colors {portFilter === 'all'
+                ? 'bg-surface-container-high text-on-surface font-bold'
+                : 'text-outline hover:text-on-surface'}"
             >
               All ({displayedPorts.length})
             </button>
             <button
               type="button"
               onclick={() => (portFilter = "critical")}
-              class="px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1 {portFilter === 'critical' ? 'bg-error/20 text-error font-bold' : 'text-outline hover:text-error'}"
+              class="px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1 {portFilter ===
+              'critical'
+                ? 'bg-error/20 text-error font-bold'
+                : 'text-outline hover:text-error'}"
             >
-              <span class="w-1.5 h-1.5 rounded-full bg-error"></span> Critical ({displayedPorts.filter(p => p.is_risky).length})
+              <span class="w-1.5 h-1.5 rounded-full bg-error"></span> Critical ({displayedPorts.filter(
+                (p) => p.is_risky
+              ).length})
             </button>
             <button
               type="button"
               onclick={() => (portFilter = "verified")}
-              class="px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1 {portFilter === 'verified' ? 'bg-tertiary/20 text-tertiary font-bold' : 'text-outline hover:text-tertiary'}"
+              class="px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1 {portFilter ===
+              'verified'
+                ? 'bg-tertiary/20 text-tertiary font-bold'
+                : 'text-outline hover:text-tertiary'}"
             >
-              <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span> Verified ({displayedPorts.filter(p => !p.is_risky && p.state !== 'filtered').length})
+              <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span> Verified ({displayedPorts.filter(
+                (p) => !p.is_risky && p.state !== "filtered"
+              ).length})
             </button>
             <button
               type="button"
               onclick={() => (portFilter = "filtered")}
-              class="px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1 {portFilter === 'filtered' ? 'bg-secondary/20 text-secondary font-bold' : 'text-outline hover:text-secondary'}"
+              class="px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1 {portFilter ===
+              'filtered'
+                ? 'bg-secondary/20 text-secondary font-bold'
+                : 'text-outline hover:text-secondary'}"
             >
-              <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span> Filtered ({displayedPorts.filter(p => p.state === 'filtered').length})
+              <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span> Filtered ({displayedPorts.filter(
+                (p) => p.state === "filtered"
+              ).length})
             </button>
           </div>
         {/if}
@@ -348,18 +411,26 @@
 
       <!-- Empty / Standby / Results Grid -->
       {#if filteredPorts.length === 0}
-        <div class="p-10 text-center bg-surface-container rounded-lg border border-surface-container-high text-outline flex flex-col items-center justify-center gap-2">
+        <div
+          class="p-10 text-center bg-surface-container rounded-lg border border-surface-container-high text-outline flex flex-col items-center justify-center gap-2"
+        >
           {#if isScanning}
             <Loader2 class="w-6 h-6 text-primary animate-spin" />
-            <span class="font-medium text-sm text-on-surface">Probing TCP ports on {targetHost}...</span>
+            <span class="font-medium text-sm text-on-surface">
+              Probing TCP ports on {targetHost}...
+            </span>
           {:else if activeReport}
             <ShieldCheck class="w-7 h-7 text-tertiary opacity-80" />
             <span class="font-medium text-sm text-on-surface">No open ports detected</span>
-            <span class="text-xs">All {activeReport.scanned_ports_count} probed ports returned closed or filtered.</span>
+            <span class="text-xs">
+              All {activeReport.scanned_ports_count} probed ports returned closed or filtered.
+            </span>
           {:else}
             <Radar class="w-7 h-7 opacity-30 mb-0.5" />
             <span class="font-medium text-sm text-on-surface">No ports scanned yet</span>
-            <span class="text-xs">Click "Scan Ports" to inspect active TCP services on {targetHost}.</span>
+            <span class="text-xs">
+              Click "Scan Ports" to inspect active TCP services on {targetHost}.
+            </span>
           {/if}
         </div>
       {:else}
@@ -369,16 +440,27 @@
               role="button"
               tabindex="0"
               onclick={() => (selectedPortNum = port.port)}
-              onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") selectedPortNum = port.port; }}
-              class="flex flex-col justify-between p-3.5 bg-surface-container rounded-lg hover:bg-surface-bright transition-colors cursor-pointer border border-surface-container-high {activePort?.port === port.port ? 'ring-1 ring-primary' : ''}"
+              onkeydown={(e) => {
+                if (e.key === "Enter" || e.key === " ") selectedPortNum = port.port;
+              }}
+              class="flex flex-col justify-between p-3.5 bg-surface-container rounded-lg hover:bg-surface-bright transition-colors cursor-pointer border border-surface-container-high {activePort?.port ===
+              port.port
+                ? 'ring-1 ring-primary'
+                : ''}"
             >
               <div class="flex items-start justify-between gap-2">
                 <div class="flex flex-col">
                   <div class="flex items-center gap-2">
-                    <span class="font-mono text-sm font-semibold {port.is_risky ? 'text-error' : 'text-secondary'}">
+                    <span
+                      class="font-mono text-sm font-semibold {port.is_risky
+                        ? 'text-error'
+                        : 'text-secondary'}"
+                    >
                       {port.service}:{port.port}
                     </span>
-                    <span class="font-mono text-[10px] bg-surface-container-lowest text-outline px-1.5 py-0.5 rounded uppercase">
+                    <span
+                      class="font-mono text-[10px] bg-surface-container-lowest text-outline px-1.5 py-0.5 rounded uppercase"
+                    >
                       {port.protocol}
                     </span>
                   </div>
@@ -388,7 +470,11 @@
                     </span>
                   {/if}
                 </div>
-                <span class="px-1.5 py-0.5 text-[10px] rounded uppercase font-semibold font-mono flex items-center gap-1 {port.is_risky ? 'bg-error/20 text-error' : 'bg-tertiary/20 text-tertiary'}">
+                <span
+                  class="px-1.5 py-0.5 text-[10px] rounded uppercase font-semibold font-mono flex items-center gap-1 {port.is_risky
+                    ? 'bg-error/20 text-error'
+                    : 'bg-tertiary/20 text-tertiary'}"
+                >
                   {#if port.is_risky}
                     <ShieldAlert class="w-3 h-3" />
                     <span>RISK</span>
@@ -399,7 +485,9 @@
                 </span>
               </div>
 
-              <div class="flex items-center justify-between mt-3 pt-2 border-t border-surface-container-high text-xs">
+              <div
+                class="flex items-center justify-between mt-3 pt-2 border-t border-surface-container-high text-xs"
+              >
                 <span class="font-mono text-[11px] text-outline uppercase">
                   State: {port.state}
                 </span>
@@ -423,38 +511,56 @@
           </h2>
         </div>
         {#if activePort}
-          <span class="font-mono text-[10px] px-1.5 py-0.5 rounded font-medium {activePort.is_risky ? 'text-error bg-error/10' : 'text-tertiary bg-tertiary/10'}">
+          <span
+            class="font-mono text-[10px] px-1.5 py-0.5 rounded font-medium {activePort.is_risky
+              ? 'text-error bg-error/10'
+              : 'text-tertiary bg-tertiary/10'}"
+          >
             {activePort.is_risky ? "EXPOSED" : "NORMAL"}
           </span>
         {/if}
       </div>
 
       {#if !activePort}
-        <div class="bg-surface-container rounded-lg p-8 text-center text-outline border border-surface-container-high flex flex-col items-center justify-center gap-2">
+        <div
+          class="bg-surface-container rounded-lg p-8 text-center text-outline border border-surface-container-high flex flex-col items-center justify-center gap-2"
+        >
           <Terminal class="w-7 h-7 opacity-30 mb-0.5" />
           <span class="font-medium text-sm text-on-surface">No Port Selected</span>
-          <span class="text-xs">Select any discovered port to view its service details and response banner.</span>
+          <span class="text-xs">
+            Select any discovered port to view its service details and response banner.
+          </span>
         </div>
       {:else}
-        <div class="bg-surface-container rounded-lg p-3.5 flex flex-col gap-3 border border-surface-container-high shadow-sm">
+        <div
+          class="bg-surface-container rounded-lg p-3.5 flex flex-col gap-3 border border-surface-container-high shadow-sm"
+        >
           <!-- Port Meta -->
-          <div class="bg-surface-container-low p-3 rounded flex flex-col gap-1 border border-surface-container-high">
-            <span class="text-[10px] text-outline uppercase font-mono font-semibold">Service Details</span>
+          <div
+            class="bg-surface-container-low p-3 rounded flex flex-col gap-1 border border-surface-container-high"
+          >
+            <span class="text-[10px] text-outline uppercase font-mono font-semibold">
+              Service Details
+            </span>
             <div class="font-mono text-sm text-on-surface font-bold">
               {activePort.service} (Port {activePort.port} / {activePort.protocol})
             </div>
             <div class="flex items-center gap-3 font-mono text-xs text-on-surface-variant">
               <span>State: {activePort.state.toUpperCase()}</span>
-              <span class="{activePort.is_risky ? 'text-error font-medium' : 'text-tertiary'}">
-                {activePort.is_risky ? 'Review exposure' : 'Standard service'}
+              <span class={activePort.is_risky ? "text-error font-medium" : "text-tertiary"}>
+                {activePort.is_risky ? "Review exposure" : "Standard service"}
               </span>
             </div>
           </div>
 
           <!-- Description -->
           {#if activePort.description}
-            <div class="bg-surface-container-lowest p-3 rounded flex flex-col gap-1 border border-surface-container-high">
-              <span class="text-[10px] text-outline uppercase font-mono font-semibold">Description</span>
+            <div
+              class="bg-surface-container-lowest p-3 rounded flex flex-col gap-1 border border-surface-container-high"
+            >
+              <span class="text-[10px] text-outline uppercase font-mono font-semibold">
+                Description
+              </span>
               <p class="text-xs text-on-surface-variant leading-relaxed">
                 {activePort.description}
               </p>
@@ -464,7 +570,9 @@
           <!-- Banner / Response -->
           <div class="flex flex-col gap-1.5">
             <div class="flex items-center justify-between">
-              <span class="text-[10px] text-outline uppercase font-mono font-semibold">Response Banner</span>
+              <span class="text-[10px] text-outline uppercase font-mono font-semibold">
+                Response Banner
+              </span>
               <button
                 type="button"
                 onclick={copyRawPayload}
@@ -479,13 +587,17 @@
                 {/if}
               </button>
             </div>
-            <div class="bg-surface-container-lowest p-3 rounded font-mono text-xs text-on-surface overflow-x-auto max-h-48 border border-surface-container-high">
+            <div
+              class="bg-surface-container-lowest p-3 rounded font-mono text-xs text-on-surface overflow-x-auto max-h-48 border border-surface-container-high"
+            >
               {#if activePort.banner}
                 <div class="whitespace-pre-wrap break-all leading-relaxed">
                   {activePort.banner}
                 </div>
               {:else}
-                <span class="text-outline italic">No application banner emitted during handshake.</span>
+                <span class="text-outline italic">
+                  No application banner emitted during handshake.
+                </span>
               {/if}
             </div>
           </div>

@@ -82,7 +82,9 @@
 
   <!-- Inline Add Target Form -->
   {#if showAddForm}
-    <div class="p-4 bg-surface-container-low border border-surface-container-high rounded-lg space-y-3 animate-fade-in font-mono">
+    <div
+      class="p-4 bg-surface-container-low border border-surface-container-high rounded-lg space-y-3 animate-fade-in font-mono"
+    >
       <div class="text-xs font-bold uppercase tracking-wider text-on-surface">
         New Watchdog Target
       </div>
@@ -120,11 +122,14 @@
 
   <!-- Targets List -->
   {#if monitors.length === 0}
-    <div class="py-16 text-center bg-surface-container-low border border-surface-container-high rounded space-y-3 font-mono">
+    <div
+      class="py-16 text-center bg-surface-container-low border border-surface-container-high rounded space-y-3 font-mono"
+    >
       <Activity class="w-10 h-10 text-primary mx-auto opacity-70" />
       <h3 class="text-sm font-bold text-on-surface uppercase">No Monitored Targets Active</h3>
       <p class="text-xs text-outline max-w-sm mx-auto leading-relaxed">
-        Schedule targets for continuous re-auditing with native desktop alerts upon score degradation.
+        Schedule targets for continuous re-auditing with native desktop alerts upon score
+        degradation.
       </p>
       <button
         type="button"
@@ -137,11 +142,15 @@
   {:else}
     <div class="space-y-2">
       {#each monitors as m (m.id)}
-        <div class="p-3.5 bg-surface-container-low border border-surface-container-high rounded flex items-center justify-between gap-4 font-mono hover:border-surface-container-highest transition-colors">
+        <div
+          class="p-3.5 bg-surface-container-low border border-surface-container-high rounded flex items-center justify-between gap-4 font-mono hover:border-surface-container-highest transition-colors"
+        >
           <div class="space-y-1 min-w-0">
             <div class="flex items-center gap-2">
               <span class="font-bold text-on-surface text-xs truncate">{m.target_url}</span>
-              <span class="px-1.5 py-0.2 text-[10px] rounded bg-surface-container text-outline uppercase border border-surface-container-high">
+              <span
+                class="px-1.5 py-0.2 text-[10px] rounded bg-surface-container text-outline uppercase border border-surface-container-high"
+              >
                 Every {m.interval_hours}h
               </span>
             </div>
@@ -164,7 +173,9 @@
               <button
                 type="button"
                 onclick={() => onToggleMonitor(m.id)}
-                class="px-2.5 py-1 rounded text-xs font-bold uppercase transition-colors cursor-pointer {m.is_active ? 'bg-tertiary/20 text-tertiary border border-tertiary/30' : 'bg-surface-container text-outline border border-surface-container-high'}"
+                class="px-2.5 py-1 rounded text-xs font-bold uppercase transition-colors cursor-pointer {m.is_active
+                  ? 'bg-tertiary/20 text-tertiary border border-tertiary/30'
+                  : 'bg-surface-container text-outline border border-surface-container-high'}"
               >
                 {m.is_active ? "Active" : "Paused"}
               </button>

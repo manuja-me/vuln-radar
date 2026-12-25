@@ -1,11 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type {
-    ScanReport,
-    ScanSummary,
-    ScanOptions,
-    MonitorTarget,
-  } from "$lib/types";
+  import type { ScanReport, ScanSummary, ScanOptions, MonitorTarget } from "$lib/types";
   import AppHeader from "$lib/components/AppHeader.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import AuditWorkspace from "$lib/components/AuditWorkspace.svelte";
@@ -21,13 +16,7 @@
   import ShortcutsModal from "$lib/components/ShortcutsModal.svelte";
   import UpdateModal from "$lib/components/UpdateModal.svelte";
   import Toast from "$lib/components/Toast.svelte";
-  import {
-    AlertOctagon,
-    Bell,
-    CheckCircle2,
-    Loader2,
-    X,
-  } from "lucide-svelte";
+  import { AlertOctagon, Bell, CheckCircle2, Loader2, X } from "lucide-svelte";
 
   let targetUrl = $state("https://example.com");
   let isScanning = $state(false);
@@ -46,10 +35,14 @@
   });
 
   // Active Workspace Navigation View
-  let currentWorkspace = $state<"audit" | "ports" | "dns" | "paths" | "batch" | "watchdog" | "history" | "settings">("audit");
+  let currentWorkspace = $state<
+    "audit" | "ports" | "dns" | "paths" | "batch" | "watchdog" | "history" | "settings"
+  >("audit");
 
   // Modal States
-  let settingsTab = $state<"params" | "ports" | "watchdog" | "wordlists" | "shortcuts" | "data" | "updates">("params");
+  let settingsTab = $state<
+    "params" | "ports" | "watchdog" | "wordlists" | "shortcuts" | "data" | "updates"
+  >("params");
   let isExportOpen = $state(false);
   let isExecutiveReportOpen = $state(false);
   let isShortcutsOpen = $state(false);
@@ -91,10 +84,7 @@
     critical_count: number;
   } | null>(null);
 
-  async function invokeTauri<T>(
-    cmd: string,
-    args: Record<string, unknown> = {}
-  ): Promise<T> {
+  async function invokeTauri<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       return await invoke<T>(cmd, args);
@@ -127,7 +117,11 @@
       return;
     }
 
-    if (e.key === "/" && (document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA")) {
+    if (
+      e.key === "/" &&
+      document.activeElement?.tagName !== "INPUT" &&
+      document.activeElement?.tagName !== "TEXTAREA"
+    ) {
       e.preventDefault();
       const input = document.getElementById("finding-search") as HTMLInputElement | null;
       input?.focus();
@@ -189,7 +183,11 @@
       return;
     }
 
-    if (e.key === "?" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+    if (
+      e.key === "?" &&
+      document.activeElement?.tagName !== "INPUT" &&
+      document.activeElement?.tagName !== "TEXTAREA"
+    ) {
       e.preventDefault();
       isShortcutsOpen = true;
       return;
@@ -250,7 +248,7 @@
         showToast(msg, crit > 0 ? "error" : "success");
       }
     } catch (e: any) {
-      const errStr = typeof e === "string" ? e : (e?.message || "Audit failed to execute.");
+      const errStr = typeof e === "string" ? e : e?.message || "Audit failed to execute.";
       scanError = errStr;
       showToast(errStr, "error");
     } finally {
@@ -345,7 +343,9 @@
 </svelte:head>
 
 <!-- Application Window Frame Container -->
-<div class="h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface">
+<div
+  class="h-screen w-screen flex flex-col overflow-hidden bg-surface-container-lowest text-on-surface"
+>
   <AppHeader {currentWorkspace} currentVersion={currentAppVersion} />
 
   <!-- Watchdog Alert Banner -->
@@ -355,10 +355,13 @@
     >
       <div class="flex items-center gap-2.5 min-w-0">
         <Bell class="w-4 h-4 text-error animate-bounce flex-shrink-0" />
-        <span class="font-bold uppercase tracking-wider font-mono text-[10px]">Watchdog Alert:</span>
+        <span class="font-bold uppercase tracking-wider font-mono text-[10px]">
+          Watchdog Alert:
+        </span>
         <span class="truncate font-mono font-bold text-on-surface">{watchdogAlert.target_url}</span>
         <span class="hidden sm:inline text-xs">
-          Score dropped from {watchdogAlert.previous_score} to {watchdogAlert.new_score} ({watchdogAlert.critical_count} critical issues detected)
+          Score dropped from {watchdogAlert.previous_score} to {watchdogAlert.new_score} ({watchdogAlert.critical_count}
+          critical issues detected)
         </span>
       </div>
       <div class="flex items-center gap-2 flex-shrink-0">
@@ -402,27 +405,41 @@
     />
 
     <!-- Main Workspace Area -->
-    <main class="flex-1 w-full overflow-y-auto p-5 md:p-6 lg:p-8 bg-surface-container-lowest flex flex-col focus:outline-none">
+    <main
+      class="flex-1 w-full overflow-y-auto p-5 md:p-6 lg:p-8 bg-surface-container-lowest flex flex-col focus:outline-none"
+    >
       <!-- 1. ACTIVE SCAN HUD (WHEN SCANNING) -->
       {#if isScanning}
-        <div class="my-auto max-w-lg mx-auto w-full p-8 bg-surface-container-low border border-surface-container-high rounded text-center space-y-6 shadow-xl animate-fade-in font-mono">
-          <div class="w-14 h-14 mx-auto rounded-full bg-surface-container-highest flex items-center justify-center text-primary">
+        <div
+          class="my-auto max-w-lg mx-auto w-full p-8 bg-surface-container-low border border-surface-container-high rounded text-center space-y-6 shadow-xl animate-fade-in font-mono"
+        >
+          <div
+            class="w-14 h-14 mx-auto rounded-full bg-surface-container-highest flex items-center justify-center text-primary"
+          >
             <Loader2 class="w-7 h-7 animate-spin" />
           </div>
 
           <div class="space-y-2">
-            <div class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded bg-surface-container text-on-surface text-[10px] uppercase font-bold tracking-wider">
+            <div
+              class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded bg-surface-container text-on-surface text-[10px] uppercase font-bold tracking-wider"
+            >
               <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
               <span>RUNNING MULTI-THREADED SECURITY AUDIT</span>
             </div>
-            <h2 class="text-xl font-bold text-on-surface tracking-tight">Auditing Target Surface</h2>
-            <div class="p-2 bg-surface-container-lowest rounded border border-surface-container-high text-xs text-secondary truncate max-w-sm mx-auto">
+            <h2 class="text-xl font-bold text-on-surface tracking-tight">
+              Auditing Target Surface
+            </h2>
+            <div
+              class="p-2 bg-surface-container-lowest rounded border border-surface-container-high text-xs text-secondary truncate max-w-sm mx-auto"
+            >
               {targetUrl}
             </div>
           </div>
 
           <!-- Active Pipeline Modules Checklist -->
-          <div class="grid grid-cols-2 gap-2 text-left text-xs pt-3 border-t border-surface-container-high text-on-surface-variant">
+          <div
+            class="grid grid-cols-2 gap-2 text-left text-xs pt-3 border-t border-surface-container-high text-on-surface-variant"
+          >
             <div class="flex items-center gap-2">
               <CheckCircle2 class="w-3.5 h-3.5 text-tertiary" />
               <span>HTTP HEADERS</span>
@@ -442,19 +459,25 @@
           </div>
         </div>
 
-      <!-- 2. SCAN ERROR HUD -->
+        <!-- 2. SCAN ERROR HUD -->
       {:else if scanError}
-        <div class="my-auto max-w-xl mx-auto w-full p-6 bg-surface-container-low border border-error/40 rounded space-y-4 text-error animate-fade-in font-mono">
+        <div
+          class="my-auto max-w-xl mx-auto w-full p-6 bg-surface-container-low border border-error/40 rounded space-y-4 text-error animate-fade-in font-mono"
+        >
           <div class="flex items-start gap-3">
             <AlertOctagon class="w-6 h-6 text-error flex-shrink-0 mt-0.5" />
             <div class="space-y-1.5 flex-1">
               <h3 class="text-sm font-bold uppercase tracking-wider">Audit Execution Failed</h3>
-              <p class="text-xs text-on-surface-variant bg-surface-container-lowest p-3 rounded border border-error/20 break-all leading-relaxed">
+              <p
+                class="text-xs text-on-surface-variant bg-surface-container-lowest p-3 rounded border border-error/20 break-all leading-relaxed"
+              >
                 {scanError}
               </p>
             </div>
           </div>
-          <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high">
+          <div
+            class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high"
+          >
             <button
               type="button"
               onclick={() => handleScan()}
@@ -465,7 +488,7 @@
           </div>
         </div>
 
-      <!-- 3. WORKSPACE 01: POSTURE AUDIT DASHBOARD -->
+        <!-- 3. WORKSPACE 01: POSTURE AUDIT DASHBOARD -->
       {:else if currentWorkspace === "audit"}
         <AuditWorkspace
           bind:targetUrl
@@ -489,7 +512,7 @@
           }}
         />
 
-      <!-- 4. WORKSPACE 02: PORT MATRIX & RECONNAISSANCE -->
+        <!-- 4. WORKSPACE 02: PORT MATRIX & RECONNAISSANCE -->
       {:else if currentWorkspace === "ports"}
         <PortMatrixWorkspace
           {targetUrl}
@@ -503,7 +526,7 @@
           }}
         />
 
-      <!-- 5. WORKSPACE 03: DNS SECURITY & ARCHITECTURE -->
+        <!-- 5. WORKSPACE 03: DNS SECURITY & ARCHITECTURE -->
       {:else if currentWorkspace === "dns"}
         <DnsPostureWorkspace
           {targetUrl}
@@ -515,7 +538,7 @@
           }}
         />
 
-      <!-- 6. WORKSPACE 04: PATH RADAR & CONTENT DISCOVERY -->
+        <!-- 6. WORKSPACE 04: PATH RADAR & CONTENT DISCOVERY -->
       {:else if currentWorkspace === "paths"}
         <PathAnalysisWorkspace
           defaultUrl={targetUrl}
@@ -525,7 +548,7 @@
           }}
         />
 
-      <!-- 7. WORKSPACE 05: FLEET RECONNAISSANCE & BATCH SCANNER -->
+        <!-- 7. WORKSPACE 05: FLEET RECONNAISSANCE & BATCH SCANNER -->
       {:else if currentWorkspace === "batch"}
         <FleetWorkspace
           options={scanOptions}
@@ -537,7 +560,7 @@
           onClose={() => (currentWorkspace = "audit")}
         />
 
-      <!-- 8. WORKSPACE 06: WATCHDOG CONTINUOUS MONITORING -->
+        <!-- 8. WORKSPACE 06: WATCHDOG CONTINUOUS MONITORING -->
       {:else if currentWorkspace === "watchdog"}
         <WatchdogWorkspace
           {monitors}
@@ -551,7 +574,7 @@
           }}
         />
 
-      <!-- 9. WORKSPACE 07: LOCAL SQLITE LOGS / HISTORY -->
+        <!-- 9. WORKSPACE 07: LOCAL SQLITE LOGS / HISTORY -->
       {:else if currentWorkspace === "history"}
         <HistoryWorkspace
           {history}
@@ -560,7 +583,7 @@
           onClearHistory={handleClearAllHistory}
         />
 
-      <!-- 10. WORKSPACE 08: SETTINGS & ENGINE CONFIGURATION -->
+        <!-- 10. WORKSPACE 08: SETTINGS & ENGINE CONFIGURATION -->
       {:else if currentWorkspace === "settings"}
         <SettingsWorkspace
           activeTab={settingsTab}
@@ -599,7 +622,9 @@
   >
     <div class="flex items-center gap-3">
       <span class="flex items-center gap-1.5 text-tertiary font-medium">
-        <span class="w-1.5 h-1.5 rounded-full {isScanning ? 'bg-primary animate-ping' : 'bg-tertiary'}"></span>
+        <span
+          class="w-1.5 h-1.5 rounded-full {isScanning ? 'bg-primary animate-ping' : 'bg-tertiary'}"
+        ></span>
         {isScanning ? "Scanning..." : "Ready"}
       </span>
       {#if report?.target_url || targetUrl}
@@ -649,10 +674,7 @@
   onClose={() => (isExecutiveReportOpen = false)}
 />
 
-<ShortcutsModal
-  isOpen={isShortcutsOpen}
-  onClose={() => (isShortcutsOpen = false)}
-/>
+<ShortcutsModal isOpen={isShortcutsOpen} onClose={() => (isShortcutsOpen = false)} />
 
 <UpdateModal
   bind:this={updateModalRef}

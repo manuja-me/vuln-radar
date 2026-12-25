@@ -27,13 +27,36 @@ pub async fn audit_rce_risks(
 }
 
 const COMMAND_PARAMS: &[&str] = &[
-    "cmd", "exec", "command", "run", "eval", "process", "cli", "shell",
-    "system", "code", "ping", "query_exec", "func", "execute",
+    "cmd",
+    "exec",
+    "command",
+    "run",
+    "eval",
+    "process",
+    "cli",
+    "shell",
+    "system",
+    "code",
+    "ping",
+    "query_exec",
+    "func",
+    "execute",
 ];
 
 const TEMPLATE_PARAMS: &[&str] = &[
-    "tpl", "template", "include", "require", "page", "file", "filepath",
-    "doc", "view", "render", "load", "layout", "component",
+    "tpl",
+    "template",
+    "include",
+    "require",
+    "page",
+    "file",
+    "filepath",
+    "doc",
+    "view",
+    "render",
+    "load",
+    "layout",
+    "component",
 ];
 
 /// Evaluates URL query parameters for dangerous command execution, code evaluation, and template/file inclusion patterns.
@@ -165,7 +188,9 @@ pub fn audit_version_cves(
     }
 
     // 3. Outdated PHP CGI Vulnerable to Argument Injection (CVE-2024-4577)
-    if (powered_by.contains("php/5.") || powered_by.contains("php/7.") || powered_by.contains("php/8.0"))
+    if (powered_by.contains("php/5.")
+        || powered_by.contains("php/7.")
+        || powered_by.contains("php/8.0"))
         && !powered_by.contains("php/8.1.0-dev")
     {
         findings.push(
@@ -239,7 +264,9 @@ pub fn audit_version_cves(
     }
 
     // 6. Technology list inspection (e.g. Spring Boot)
-    let has_spring = technologies.iter().any(|t| t.to_lowercase().contains("spring"));
+    let has_spring = technologies
+        .iter()
+        .any(|t| t.to_lowercase().contains("spring"));
     let has_actuator_header = headers.contains_key("x-application-context");
     if has_spring || has_actuator_header {
         findings.push(

@@ -141,5 +141,3 @@ jobs:
           identifier: manuja-me.VulnRadar
           installers-regex: 'VulnRadar_.*_x64-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
-
-

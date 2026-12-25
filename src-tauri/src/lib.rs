@@ -45,7 +45,10 @@ async fn analyze_paths(
     let had_explicit_scheme = trimmed.starts_with("http://") || trimmed.starts_with("https://");
     let candidate_url = if !had_explicit_scheme {
         let lower = trimmed.to_lowercase();
-        let scheme = match lower.starts_with("localhost") || lower.starts_with("127.0.0.1") || lower.contains(':') {
+        let scheme = match lower.starts_with("localhost")
+            || lower.starts_with("127.0.0.1")
+            || lower.contains(':')
+        {
             true => "http",
             false => "https",
         };
@@ -204,7 +207,10 @@ fn add_monitor(
     url: String,
     interval_hours: u32,
 ) -> Result<MonitorTarget, String> {
-    state.db.add_monitor(&url, interval_hours).map_err(|e| e.to_string())
+    state
+        .db
+        .add_monitor(&url, interval_hours)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -226,11 +232,21 @@ async fn scan_ports(
 ) -> Result<models::PortScanReport, String> {
     let prof = match profile {
         Some(ref p) if !p.is_empty() => p.clone(),
-        _ => if custom_ports.is_some() { "custom".to_string() } else { "top20".to_string() },
+        _ => {
+            if custom_ports.is_some() {
+                "custom".to_string()
+            } else {
+                "top20".to_string()
+            }
+        }
     };
-    let (report, _) = scanner::ports::audit_ports(&host, &prof, custom_ports.as_deref(), timeout_ms).await;
+    let (report, _) =
+        scanner::ports::audit_ports(&host, &prof, custom_ports.as_deref(), timeout_ms).await;
     if report.ip_address.is_none() && report.scanned_ports_count == 0 {
-        return Err(format!("Could not resolve network host '{}'. Verify the domain/IP and active connectivity.", host));
+        return Err(format!(
+            "Could not resolve network host '{}'. Verify the domain/IP and active connectivity.",
+            host
+        ));
     }
     Ok(report)
 }
@@ -385,10 +401,17 @@ fn export_report_markdown(report: ScanReport) -> String {
           - Medium: {}\n\
           - Low: {}\n\
           - Info: {}\n\n",
-        report.target_url, report.scanned_at, report.security_score,
-        report.status_code, report.response_time_ms, report.total_findings,
-        report.critical_count, report.high_count, report.medium_count,
-        report.low_count, report.info_count
+        report.target_url,
+        report.scanned_at,
+        report.security_score,
+        report.status_code,
+        report.response_time_ms,
+        report.total_findings,
+        report.critical_count,
+        report.high_count,
+        report.medium_count,
+        report.low_count,
+        report.info_count
     );
 
     if !report.technologies_detected.is_empty() {
@@ -400,29 +423,52 @@ fn export_report_markdown(report: ScanReport) -> String {
     }
 
     if let Some(port_rep) = &report.port_report {
-        let ip_line = port_rep.ip_address.as_deref().map(|ip| format!("- **Resolved IP**: {}\n", ip)).unwrap_or_default();
+        let ip_line = port_rep
+            .ip_address
+            .as_deref()
+            .map(|ip| format!("- **Resolved IP**: {}\n", ip))
+            .unwrap_or_default();
         md.push_str(&format!(
             "### Discovered Open Ports & Services\n\
             {}\
             - **Ports Scanned**: {}\n\
             - **Open Ports Found**: {}\n\
             - **Scan Duration**: {} ms\n\n",
-            ip_line, port_rep.scanned_ports_count, port_rep.open_ports_count, port_rep.scan_duration_ms
+            ip_line,
+            port_rep.scanned_ports_count,
+            port_rep.open_ports_count,
+            port_rep.scan_duration_ms
         ));
 
         if !port_rep.open_ports.is_empty() {
             md.push_str("| Port | Protocol | Service | State | Risk | Banner / Details |\n| --- | --- | --- | --- | --- | --- |\n");
             for p in &port_rep.open_ports {
-                let risk = if p.is_risky { "⚠️ EXPOSED / RISKY" } else { "STANDARD" };
+                let risk = if p.is_risky {
+                    "⚠️ EXPOSED / RISKY"
+                } else {
+                    "STANDARD"
+                };
                 let banner = p.banner.as_deref().unwrap_or(p.description.as_str());
-                md.push_str(&format!("| {} | {} | {} | {} | {} | {} |\n", p.port, p.protocol.to_uppercase(), p.service, p.state.to_uppercase(), risk, banner));
+                md.push_str(&format!(
+                    "| {} | {} | {} | {} | {} | {} |\n",
+                    p.port,
+                    p.protocol.to_uppercase(),
+                    p.service,
+                    p.state.to_uppercase(),
+                    risk,
+                    banner
+                ));
             }
             md.push('\n');
         }
     }
 
     if let Some(dns) = &report.dns_security {
-        let dnssec = if dns.dnssec_enabled { "Enabled" } else { "Disabled / Not Detected" };
+        let dnssec = if dns.dnssec_enabled {
+            "Enabled"
+        } else {
+            "Disabled / Not Detected"
+        };
         md.push_str(&format!(
             "### DNS & Email Security\n\
             - **SPF Record**: {}\n\
@@ -435,7 +481,10 @@ fn export_report_markdown(report: ScanReport) -> String {
     }
 
     if !report.subdomains.is_empty() {
-        md.push_str(&format!("### Discovered Subdomains ({})\n", report.subdomains.len()));
+        md.push_str(&format!(
+            "### Discovered Subdomains ({})\n",
+            report.subdomains.len()
+        ));
         for sub in &report.subdomains {
             md.push_str(&format!("- {}\n", sub));
         }
@@ -444,11 +493,26 @@ fn export_report_markdown(report: ScanReport) -> String {
 
     md.push_str("## Vulnerability Findings\n\n");
     for (i, f) in report.findings.iter().enumerate() {
-        let cve_line = f.cve_id.as_deref().map(|c| format!("- **CVE ID**: {}\n", c)).unwrap_or_default();
-        let ev_block = f.evidence.as_deref().map(|e| format!("**Evidence / Trigger**:\n```\n{}\n```\n\n", e)).unwrap_or_default();
+        let cve_line = f
+            .cve_id
+            .as_deref()
+            .map(|c| format!("- **CVE ID**: {}\n", c))
+            .unwrap_or_default();
+        let ev_block = f
+            .evidence
+            .as_deref()
+            .map(|e| format!("**Evidence / Trigger**:\n```\n{}\n```\n\n", e))
+            .unwrap_or_default();
         let refs = match f.references.is_empty() {
             true => String::new(),
-            false => format!("**References**:\n{}\n\n", f.references.iter().map(|r| format!("- {}", r)).collect::<Vec<_>>().join("\n")),
+            false => format!(
+                "**References**:\n{}\n\n",
+                f.references
+                    .iter()
+                    .map(|r| format!("- {}", r))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
         };
 
         md.push_str(&format!(
@@ -460,7 +524,16 @@ fn export_report_markdown(report: ScanReport) -> String {
             **Remediation Guidance**:\n{}\n\n\
             {}{}\
             ---\n\n",
-            i + 1, f.severity, f.title, f.owasp_category, cve_line, f.description, f.impact, f.remediation, ev_block, refs
+            i + 1,
+            f.severity,
+            f.title,
+            f.owasp_category,
+            cve_line,
+            f.description,
+            f.impact,
+            f.remediation,
+            ev_block,
+            refs
         ));
     }
 
@@ -512,7 +585,8 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::current_dir().unwrap());
             std::fs::create_dir_all(&app_data_dir).unwrap_or_default();
             let db_path = app_data_dir.join("vuln_radar.db");
-            let database = Arc::new(Database::new(db_path).expect("Failed to initialize SQLite database"));
+            let database =
+                Arc::new(Database::new(db_path).expect("Failed to initialize SQLite database"));
 
             let port = tauri::async_runtime::block_on(async {
                 server::start_wordlist_http_server(database.clone()).await
@@ -537,7 +611,8 @@ pub fn run() {
                             match scanner::run_scan(&target.target_url, None).await {
                                 Ok(report) => {
                                     let _ = bg_db.save_scan(&report);
-                                    let next_scan = Utc::now() + ChronoDuration::hours(target.interval_hours as i64);
+                                    let next_scan = Utc::now()
+                                        + ChronoDuration::hours(target.interval_hours as i64);
                                     let _ = bg_db.update_monitor_scan(
                                         &target.id,
                                         &Utc::now().to_rfc3339(),
@@ -546,8 +621,11 @@ pub fn run() {
                                     );
 
                                     // If previous score was known and score decreased or critical issues found, emit alert
-                                    let previous_score = target.last_score.unwrap_or(report.security_score);
-                                    if report.security_score < previous_score || report.critical_count > 0 {
+                                    let previous_score =
+                                        target.last_score.unwrap_or(report.security_score);
+                                    if report.security_score < previous_score
+                                        || report.critical_count > 0
+                                    {
                                         let alert_payload = serde_json::json!({
                                             "target_url": target.target_url,
                                             "new_score": report.security_score,
@@ -560,7 +638,8 @@ pub fn run() {
                                     }
                                 }
                                 Err(_) => {
-                                    let next_scan = Utc::now() + ChronoDuration::hours(target.interval_hours as i64);
+                                    let next_scan = Utc::now()
+                                        + ChronoDuration::hours(target.interval_hours as i64);
                                     let _ = bg_db.update_monitor_scan(
                                         &target.id,
                                         &Utc::now().to_rfc3339(),
@@ -584,9 +663,12 @@ pub fn run() {
             }
 
             // Setup System Tray
-            let show_i = tauri::menu::MenuItem::with_id(app, "show", "Open VulnRadar", true, None::<&str>)?;
-            let hide_i = tauri::menu::MenuItem::with_id(app, "hide", "Hide to Tray", true, None::<&str>)?;
-            let quit_i = tauri::menu::MenuItem::with_id(app, "quit", "Quit VulnRadar", true, None::<&str>)?;
+            let show_i =
+                tauri::menu::MenuItem::with_id(app, "show", "Open VulnRadar", true, None::<&str>)?;
+            let hide_i =
+                tauri::menu::MenuItem::with_id(app, "hide", "Hide to Tray", true, None::<&str>)?;
+            let quit_i =
+                tauri::menu::MenuItem::with_id(app, "quit", "Quit VulnRadar", true, None::<&str>)?;
             let menu = tauri::menu::Menu::with_items(app, &[&show_i, &hide_i, &quit_i])?;
 
             if let Some(tray_icon) = app.default_window_icon().cloned() {
@@ -622,7 +704,9 @@ pub fn run() {
                         {
                             let app = tray.app_handle();
                             if let Some(w) = app.get_webview_window("main") {
-                                if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
+                                if w.is_visible().unwrap_or(false)
+                                    && !w.is_minimized().unwrap_or(false)
+                                {
                                     let _ = w.hide();
                                 } else {
                                     let _ = w.show();

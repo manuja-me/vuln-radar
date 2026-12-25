@@ -46,13 +46,13 @@ Built on **Rust** and **Tauri v2**, VulnRadar performs sub-second, **non-intrusi
 
 Pre-compiled production binaries for all major platforms are available on the **[Releases](https://github.com/manuja-me/vuln-radar/releases)** page.
 
-| Platform | Architecture | Package Format |
-|---|---|---|
-| **Windows** | `x86_64` (64-bit) | Installer (`.exe`), Windows Installer (`.msi`), WinGet |
-| **macOS** | Universal (`Apple Silicon` & `Intel`) | Disk Image (`.dmg`) |
-| **Linux (Universal)** | `x86_64` (64-bit) | AppImage (`.AppImage`) |
-| **Linux (Debian / Ubuntu)** | `x86_64` (64-bit) | Debian Package (`.deb`) |
-| **Linux (Arch Linux / Manjaro)** | `x86_64` (64-bit) | Pacman Package (`.pkg.tar.zst`), AUR (`vuln-radar-bin`) |
+| Platform                         | Architecture                          | Package Format                                          |
+| -------------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| **Windows**                      | `x86_64` (64-bit)                     | Installer (`.exe`), Windows Installer (`.msi`), WinGet  |
+| **macOS**                        | Universal (`Apple Silicon` & `Intel`) | Disk Image (`.dmg`)                                     |
+| **Linux (Universal)**            | `x86_64` (64-bit)                     | AppImage (`.AppImage`)                                  |
+| **Linux (Debian / Ubuntu)**      | `x86_64` (64-bit)                     | Debian Package (`.deb`)                                 |
+| **Linux (Arch Linux / Manjaro)** | `x86_64` (64-bit)                     | Pacman Package (`.pkg.tar.zst`), AUR (`vuln-radar-bin`) |
 
 ### Windows (WinGet)
 
@@ -65,6 +65,7 @@ winget install vulnradar
 ### Linux Quick Install
 
 #### Arch Linux (`.pkg.tar.zst` / AUR)
+
 Download the `.pkg.tar.zst` package from GitHub Releases and install with `pacman`:
 
 ```bash
@@ -79,6 +80,7 @@ makepkg -si
 ```
 
 #### Debian / Ubuntu (`.deb`)
+
 ```bash
 sudo dpkg -i VulnRadar_<version>_amd64.deb
 # or
@@ -86,6 +88,7 @@ sudo apt install ./VulnRadar_<version>_amd64.deb
 ```
 
 #### Standalone Linux (`.AppImage`)
+
 ```bash
 chmod +x VulnRadar_<version>_amd64.AppImage
 ./VulnRadar_<version>_amd64.AppImage
@@ -93,7 +96,7 @@ chmod +x VulnRadar_<version>_amd64.AppImage
 
 > [!NOTE]
 > **Windows Defender Notice**:
-> Because VulnRadar is a community-driven open-source project without a paid EV code-signing certificate, Windows SmartScreen may show an *"Unknown publisher"* dialog on initial launch. Click **More info** → **Run anyway**.
+> Because VulnRadar is a community-driven open-source project without a paid EV code-signing certificate, Windows SmartScreen may show an _"Unknown publisher"_ dialog on initial launch. Click **More info** → **Run anyway**.
 
 ---
 
@@ -101,31 +104,31 @@ chmod +x VulnRadar_<version>_amd64.AppImage
 
 VulnRadar provides 8 dedicated desktop workspaces designed for security auditing:
 
-| Workspace | Description |
-|---|---|
-| **🛡️ Posture Audit** | Core interactive dashboard with dynamic security score gauge, severity breakdown, finding filters, and AI remediation action bar. |
-| **🔌 Port Matrix** | Visual TCP port grid detailing open ports, service banners, protocols, and exposure risk ratings. |
-| **📧 DNS & Anti-Spoof** | Real-time inspection of SPF alignment, DMARC quarantine/reject policies, and DNSSEC validation. |
-| **🌐 Surface Recon** | Subdomain enumeration feed correlating Certificate Transparency log history and DNS records. |
-| **📁 Fleet Batch** | Concurrent bulk scanner for auditing fleets of domain URLs with CSV import/export. |
-| **⏰ Watchdog Daemon** | Scheduled background threat monitor with configurable scan intervals and system notifications. |
-| **📜 Scan History** | Local SQLite scan history drawer with one-click report reloading, deletion, and comparison. |
-| **⚙️ Settings Hub** | Centralized configuration for custom HTTP headers, auth tokens, port profiles, and database storage. |
+| Workspace               | Description                                                                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **🛡️ Posture Audit**    | Core interactive dashboard with dynamic security score gauge, severity breakdown, finding filters, and AI remediation action bar. |
+| **🔌 Port Matrix**      | Visual TCP port grid detailing open ports, service banners, protocols, and exposure risk ratings.                                 |
+| **📧 DNS & Anti-Spoof** | Real-time inspection of SPF alignment, DMARC quarantine/reject policies, and DNSSEC validation.                                   |
+| **🌐 Surface Recon**    | Subdomain enumeration feed correlating Certificate Transparency log history and DNS records.                                      |
+| **📁 Fleet Batch**      | Concurrent bulk scanner for auditing fleets of domain URLs with CSV import/export.                                                |
+| **⏰ Watchdog Daemon**  | Scheduled background threat monitor with configurable scan intervals and system notifications.                                    |
+| **📜 Scan History**     | Local SQLite scan history drawer with one-click report reloading, deletion, and comparison.                                       |
+| **⚙️ Settings Hub**     | Centralized configuration for custom HTTP headers, auth tokens, port profiles, and database storage.                              |
 
 ### ⌨️ Keyboard Shortcuts
 
-| Shortcut | Action | Scope |
-|---|---|---|
-| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>K</kbd> | Focus Target URL Input Bar | Global |
-| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>,</kbd> | Open Unified Settings Hub | Global |
-| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>H</kbd> | Open Scan History Drawer | Global |
-| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>B</kbd> | Open Fleet Batch Scanner | Global |
-| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>M</kbd> | Open Watchdog Monitors | Global |
-| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>O</kbd> | Open Scan Parameters & Auth | Global |
+| Shortcut                                        | Action                                    | Scope       |
+| ----------------------------------------------- | ----------------------------------------- | ----------- |
+| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>K</kbd> | Focus Target URL Input Bar                | Global      |
+| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>,</kbd> | Open Unified Settings Hub                 | Global      |
+| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>H</kbd> | Open Scan History Drawer                  | Global      |
+| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>B</kbd> | Open Fleet Batch Scanner                  | Global      |
+| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>M</kbd> | Open Watchdog Monitors                    | Global      |
+| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>O</kbd> | Open Scan Parameters & Auth               | Global      |
 | <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>E</kbd> | Export Report (Markdown, JSON, CSV, cURL) | Active Scan |
-| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>P</kbd> | Generate Executive Print / PDF Report | Active Scan |
-| <kbd>?</kbd> | Display Keyboard Shortcuts Modal | Global |
-| <kbd>Esc</kbd> | Dismiss Active Modal / Drawer | Global |
+| <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>P</kbd> | Generate Executive Print / PDF Report     | Active Scan |
+| <kbd>?</kbd>                                    | Display Keyboard Shortcuts Modal          | Global      |
+| <kbd>Esc</kbd>                                  | Dismiss Active Modal / Drawer             | Global      |
 
 ---
 
@@ -155,24 +158,25 @@ vuln-radar/
 
 ## 📦 Version History
 
-| Version | Release | Highlights |
-|---|---|---|
-| **v1.5.2** | Latest | Watchdog retry loop fix, IPC parameter parity, subdomain suffix validation, and hardened cookie auditing. |
-| **v1.5.1** | Oct 2026 | CORS null origin bypass fix, CSV formula escaping, DoH TLS verification, streaming response limits. |
-| **v1.5.0** | Oct 2026 | Custom app header & system tray controls, serialized multi-platform CI, Tauri v2 updates. |
-| **v1.4.x** | Sep 2026 | Modular workspace views, local CORS & path traversal protection. |
-| **v1.3.0** | Sep 2026 | Cryptographically signed in-app auto-updater (Tauri v2). |
-| **v1.2.0** | Sep 2026 | Workspaces sidebar architecture, native window controls, and tactical UI refinements. |
-| **v1.1.x** | Aug 2026 | Path Radar endpoint auditing, wordlist management, safe inline body previews. |
-| **v1.0.0** | Aug 2026 | Initial production release: Swiss design system, dual themes, non-intrusive posture scoring. |
+| Version    | Release  | Highlights                                                                                                |
+| ---------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| **v1.5.2** | Latest   | Watchdog retry loop fix, IPC parameter parity, subdomain suffix validation, and hardened cookie auditing. |
+| **v1.5.1** | Oct 2026 | CORS null origin bypass fix, CSV formula escaping, DoH TLS verification, streaming response limits.       |
+| **v1.5.0** | Oct 2026 | Custom app header & system tray controls, serialized multi-platform CI, Tauri v2 updates.                 |
+| **v1.4.x** | Sep 2026 | Modular workspace views, local CORS & path traversal protection.                                          |
+| **v1.3.0** | Sep 2026 | Cryptographically signed in-app auto-updater (Tauri v2).                                                  |
+| **v1.2.0** | Sep 2026 | Workspaces sidebar architecture, native window controls, and tactical UI refinements.                     |
+| **v1.1.x** | Aug 2026 | Path Radar endpoint auditing, wordlist management, safe inline body previews.                             |
+| **v1.0.0** | Aug 2026 | Initial production release: Swiss design system, dual themes, non-intrusive posture scoring.              |
 
-*For complete release notes, commit diffs, and download assets, visit [GitHub Releases](https://github.com/manuja-me/vuln-radar/releases).*
+_For complete release notes, commit diffs, and download assets, visit [GitHub Releases](https://github.com/manuja-me/vuln-radar/releases)._
 
 ---
 
 ## 🔨 Building from Source
 
 ### Prerequisites
+
 - **Node.js** (v18+) & `npm`
 - **Rust & Cargo** (v1.80+)
 - **OS Build Dependencies**: Follow the official [Tauri v2 Prerequisites](https://tauri.app/start/prerequisites/) for your operating system.
@@ -208,7 +212,7 @@ makepkg -si  # Builds package and installs dependencies
 
 ## 🔒 Security & Ethics Disclaimer
 
-VulnRadar is designed specifically for **defensive posture evaluation, DevSecOps compliance audits, and authorized penetration testing**. 
+VulnRadar is designed specifically for **defensive posture evaluation, DevSecOps compliance audits, and authorized penetration testing**.
 
 The scanning engine conducts purely non-destructive inspection against publicly accessible HTTP, TLS, and DNS endpoints and does not transmit destructive exploit payloads. Users are responsible for ensuring appropriate testing authorization when evaluating target domains and network assets.
 
