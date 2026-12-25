@@ -9,6 +9,8 @@ use url::Url;
 
 const MAX_ENDPOINT_BODY_BYTES: usize = 256 * 1024;
 const MAX_TITLE_SCAN_BYTES: usize = 16 * 1024;
+const CUSTOM_PATH_CONCURRENCY: usize = 20;
+const MAX_CUSTOM_RESPONSE_BYTES: usize = 65_536;
 
 #[derive(Debug, Clone)]
 struct BaselineProbe {
@@ -235,60 +237,142 @@ pub async fn audit_endpoints(
 
     // 3. Audit User-Configured Custom Wordlist Paths
     if let Some(custom) = custom_paths {
-        for cp in custom {
-            let clean = cp.trim();
-            if clean.is_empty() || clean.starts_with('#') {
-                continue;
-            }
-            let norm_path = format!("/{}", clean.trim_start_matches('/'));
-            if let Ok(probe_url) = base_url.join(&norm_path) {
-                report.scanned_paths_count += 1;
-                if let Ok(resp) = client
-                    .get(probe_url.as_str())
-                    .timeout(Duration::from_secs(4))
-                    .send()
-                    .await
-                {
-                    let status = resp.status().as_u16();
-                    if status != 404 && status != 0 {
-                        let ct = resp
-                            .headers()
-                            .get("content-type")
-                            .and_then(|h| h.to_str().ok())
-                            .unwrap_or("")
-                            .to_string();
-                        let final_url = resp.url().clone();
-                        let body = read_bounded_text(resp, MAX_ENDPOINT_BODY_BYTES)
-                            .await
-                            .unwrap_or_default();
-                        if !matches_baseline(&baseline, &ct, &body, &final_url, base_url) {
-                            report.exposed_paths_count += 1;
-                            let sev = if status == 200 {
-                                Severity::Medium
-                            } else {
-                                Severity::Low
-                            };
-                            findings.push(Finding {
-                                id: format!("custom_path_{}", clean.replace('/', "_")),
-                                title: format!("Discovered Exposed Path: {}", norm_path),
-                                severity: sev,
-                                category: Category::EndpointExposure,
-                                description: format!("Custom wordlist path probe '{}' returned HTTP {} status with {} bytes payload.", norm_path, status, body.len()),
-                                impact: "Unrestricted path disclosure may expose internal resources, interfaces, or sensitive files.".to_string(),
-                                remediation: "Ensure the path requires authentication, returns 404/403 for unauthorized users, or remove obsolete files.".to_string(),
-                                evidence: Some(format!("HTTP {} {}\nContent-Type: {}\nLength: {} bytes", status, probe_url, ct, body.len())),
-                                owasp_category: "A01:2021-Broken Access Control".to_string(),
-                                cve_id: None,
-                                references: vec!["https://owasp.org/Top10/A01_2021-Broken_Access_Control/".to_string()],
-                            });
-                        }
-                    }
-                }
-            }
-        }
+        let (scanned_count, custom_findings) =
+            probe_custom_paths(client, base_url, &baseline, custom).await;
+        report.scanned_paths_count += scanned_count;
+        report.exposed_paths_count += custom_findings.len();
+        findings.extend(custom_findings);
     }
 
     (report, findings)
+}
+
+async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> String {
+    let mut buf = Vec::new();
+    while buf.len() < max_bytes {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                let remaining = max_bytes - buf.len();
+                let to_take = chunk.len().min(remaining);
+                buf.extend_from_slice(&chunk[..to_take]);
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+async fn probe_custom_paths(
+    client: &Client,
+    base_url: &Url,
+    baseline: &BaselineProbe,
+    custom_paths: &[String],
+) -> (usize, Vec<Finding>) {
+    let mut prepared: Vec<(usize, String, String, Url)> = Vec::new();
+
+    for (idx, cp) in custom_paths.iter().enumerate() {
+        let clean = cp.trim();
+        if clean.is_empty() || clean.starts_with('#') {
+            continue;
+        }
+        let norm_path = format!("/{}", clean.trim_start_matches('/'));
+        if let Ok(probe_url) = base_url.join(&norm_path) {
+            prepared.push((idx, clean.to_string(), norm_path, probe_url));
+        }
+    }
+
+    let scanned_count = prepared.len();
+    if scanned_count == 0 {
+        return (0, Vec::new());
+    }
+
+    let semaphore = Arc::new(Semaphore::new(CUSTOM_PATH_CONCURRENCY));
+    let mut set = JoinSet::new();
+
+    for (idx, clean, norm_path, probe_url) in prepared {
+        let client = client.clone();
+        let base_url = base_url.clone();
+        let baseline = baseline.clone();
+        let sem = semaphore.clone();
+
+        set.spawn(async move {
+            let _permit = sem.acquire().await.ok()?;
+            let resp = client
+                .get(probe_url.as_str())
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await
+                .ok()?;
+
+            let status = resp.status().as_u16();
+            if status == 404 || status == 0 {
+                return None;
+            }
+
+            let ct = resp
+                .headers()
+                .get("content-type")
+                .and_then(|h| h.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let final_url = resp.url().clone();
+            let body = read_bounded_body(resp, MAX_CUSTOM_RESPONSE_BYTES).await;
+
+            if matches_baseline(&baseline, &ct, &body, &final_url, &base_url) {
+                return None;
+            }
+
+            let sev = if status == 200 {
+                Severity::Medium
+            } else {
+                Severity::Low
+            };
+
+            let finding = Finding {
+                id: format!("custom_path_{}", clean.replace('/', "_")),
+                title: format!("Discovered Exposed Path: {}", norm_path),
+                severity: sev,
+                category: Category::EndpointExposure,
+                description: format!(
+                    "Custom wordlist path probe '{}' returned HTTP {} status with {} bytes payload.",
+                    norm_path,
+                    status,
+                    body.len()
+                ),
+                impact: "Unrestricted path disclosure may expose internal resources, interfaces, or sensitive files.".to_string(),
+                remediation: "Ensure the path requires authentication, returns 404/403 for unauthorized users, or remove obsolete files.".to_string(),
+                evidence: Some(format!(
+                    "HTTP {} {}\nContent-Type: {}\nLength: {} bytes",
+                    status,
+                    probe_url,
+                    ct,
+                    body.len()
+                )),
+                owasp_category: "A01:2021-Broken Access Control".to_string(),
+                cve_id: None,
+                references: vec![
+                    "https://owasp.org/Top10/A01_2021-Broken_Access_Control/".to_string(),
+                ],
+            };
+
+            Some((idx, finding))
+        });
+    }
+
+    let mut indexed_findings: Vec<(usize, Finding)> = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(item)) = res {
+            indexed_findings.push(item);
+        }
+    }
+
+    indexed_findings.sort_by_key(|(idx, _)| *idx);
+    let findings = indexed_findings
+        .into_iter()
+        .map(|(_, finding)| finding)
+        .collect();
+
+    (scanned_count, findings)
 }
 
 /// Probes a randomized non-existent path to detect wildcard routing, Single Page Applications,
@@ -966,6 +1050,8 @@ fn get_vulnerability_path_definitions() -> Vec<PathProbeDef> {
 mod tests {
     use super::*;
     use crate::scanner::http::test_utils::build_high_ratio_gzip;
+    use std::future::Future;
+    use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -1083,5 +1169,303 @@ mod tests {
         assert!(!report.security_txt_found);
         // High-ratio gzip /.env was capped at 256 KiB and still confirmed as exposed
         assert!(findings.iter().any(|f| f.id == "exposed-env-file"));
+    }
+
+    struct TestResponse {
+        status: u16,
+        reason: &'static str,
+        content_type: &'static str,
+        body: Vec<u8>,
+        delay: Duration,
+    }
+
+    impl TestResponse {
+        fn not_found() -> Self {
+            Self {
+                status: 404,
+                reason: "Not Found",
+                content_type: "text/plain",
+                body: b"Not Found".to_vec(),
+                delay: Duration::ZERO,
+            }
+        }
+
+        fn ok(content_type: &'static str, body: impl Into<Vec<u8>>) -> Self {
+            Self {
+                status: 200,
+                reason: "OK",
+                content_type,
+                body: body.into(),
+                delay: Duration::ZERO,
+            }
+        }
+
+        fn with_status(
+            status: u16,
+            reason: &'static str,
+            content_type: &'static str,
+            body: impl Into<Vec<u8>>,
+        ) -> Self {
+            Self {
+                status,
+                reason,
+                content_type,
+                body: body.into(),
+                delay: Duration::ZERO,
+            }
+        }
+
+        fn with_delay(mut self, delay: Duration) -> Self {
+            self.delay = delay;
+            self
+        }
+    }
+
+    async fn spawn_test_server<F, Fut>(handler: F) -> (Url, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = TestResponse> + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test listener");
+        let addr = listener.local_addr().expect("listener local_addr");
+        let handler = Arc::new(handler);
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let handler = Arc::clone(&handler);
+                tokio::spawn(async move {
+                    let mut req_buf = [0u8; 4096];
+                    let n = match stream.read(&mut req_buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let req_str = String::from_utf8_lossy(&req_buf[..n]);
+                    let path = req_str
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("/")
+                        .to_string();
+
+                    let resp = handler(path).await;
+                    if !resp.delay.is_zero() {
+                        tokio::time::sleep(resp.delay).await;
+                    }
+
+                    let header = format!(
+                        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp.status,
+                        resp.reason,
+                        resp.content_type,
+                        resp.body.len()
+                    );
+                    if stream.write_all(header.as_bytes()).await.is_ok() {
+                        let _ = stream.write_all(&resp.body).await;
+                    }
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+
+        let url = Url::parse(&format!("http://{}", addr)).expect("valid base url");
+        (url, handle)
+    }
+
+    fn test_client() -> Client {
+        Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build test client")
+    }
+
+    #[tokio::test]
+    async fn audit_endpoints_custom_paths_findings_counts_and_comments() {
+        let (base_url, server) = spawn_test_server(|path| async move {
+            match path.as_str() {
+                "/secret-a" => TestResponse::ok("text/plain", "alpha-data"),
+                "/restricted-b" => {
+                    TestResponse::with_status(403, "Forbidden", "text/plain", "forbidden-data")
+                }
+                "/missing-c" => TestResponse::not_found(),
+                "/secret-d" => TestResponse::ok("application/json", r#"{"ok":true}"#),
+                _ => TestResponse::not_found(),
+            }
+        })
+        .await;
+
+        let client = test_client();
+        let builtin_count = get_vulnerability_path_definitions().len();
+
+        let custom_paths = vec![
+            "".to_string(),
+            "   ".to_string(),
+            "# comment line".to_string(),
+            "  # indented comment".to_string(),
+            "secret-a".to_string(),
+            "/restricted-b".to_string(),
+            "missing-c".to_string(),
+            "  /secret-d  ".to_string(),
+        ];
+
+        let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
+
+        assert_eq!(report.scanned_paths_count, builtin_count + 4);
+        assert_eq!(report.exposed_paths_count, 3);
+
+        let custom_findings: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.id.starts_with("custom_path_"))
+            .collect();
+        assert_eq!(custom_findings.len(), 3);
+
+        // Verify deterministic input order and severities
+        assert_eq!(custom_findings[0].id, "custom_path_secret-a");
+        assert_eq!(custom_findings[0].severity, Severity::Medium);
+        assert!(custom_findings[0]
+            .description
+            .contains("HTTP 200 status with 10 bytes payload."));
+
+        assert_eq!(custom_findings[1].id, "custom_path__restricted-b");
+        assert_eq!(custom_findings[1].severity, Severity::Low);
+        assert!(custom_findings[1]
+            .description
+            .contains("HTTP 403 status with 14 bytes payload."));
+
+        assert_eq!(custom_findings[2].id, "custom_path__secret-d");
+        assert_eq!(custom_findings[2].severity, Severity::Medium);
+
+        // Empty and comment-only lists should not add scanned paths or custom findings
+        let comment_only = vec!["".to_string(), "  ".to_string(), "# ignore".to_string()];
+        let (empty_report, empty_findings) =
+            audit_endpoints(&client, &base_url, Some(&comment_only)).await;
+        assert_eq!(empty_report.scanned_paths_count, builtin_count);
+        assert_eq!(empty_report.exposed_paths_count, 0);
+        assert!(empty_findings
+            .iter()
+            .all(|f| !f.id.starts_with("custom_path_")));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn audit_endpoints_custom_paths_filters_soft_404() {
+        let soft_404_html = "<!doctype html><html><head><title>App Catch-All</title></head><body>Page not found</body></html>";
+        let (base_url, server) = spawn_test_server(move |path| async move {
+            match path.as_str() {
+                "/real-api" => TestResponse::ok("application/json", r#"{"status":"exposed"}"#),
+                "/soft-missing" => TestResponse::ok("text/html", soft_404_html),
+                p if p.starts_with("/_vr_probe_nonexistent_") => {
+                    TestResponse::ok("text/html", soft_404_html)
+                }
+                _ => TestResponse::not_found(),
+            }
+        })
+        .await;
+
+        let client = test_client();
+        let custom_paths = vec!["soft-missing".to_string(), "real-api".to_string()];
+        let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
+
+        let custom_findings: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.id.starts_with("custom_path_"))
+            .collect();
+        assert_eq!(report.exposed_paths_count, 1);
+        assert_eq!(custom_findings.len(), 1);
+        assert_eq!(custom_findings[0].id, "custom_path_real-api");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn audit_endpoints_custom_paths_caps_response_body_to_64kib() {
+        let oversized_body = vec![b'A'; 128 * 1024];
+        let (base_url, server) = spawn_test_server(move |path| {
+            let oversized_body = oversized_body.clone();
+            async move {
+                if path == "/huge-file" {
+                    TestResponse::ok("text/plain", oversized_body)
+                } else {
+                    TestResponse::not_found()
+                }
+            }
+        })
+        .await;
+
+        let client = test_client();
+        let custom_paths = vec!["huge-file".to_string()];
+        let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
+
+        assert_eq!(report.exposed_paths_count, 1);
+        let finding = findings
+            .iter()
+            .find(|f| f.id == "custom_path_huge-file")
+            .expect("expected huge-file finding");
+        assert!(
+            finding.description.contains("with 65536 bytes payload."),
+            "expected 64 KiB cap in description, got: {}",
+            finding.description
+        );
+        assert!(
+            finding
+                .evidence
+                .as_deref()
+                .unwrap_or("")
+                .contains("Length: 65536 bytes"),
+            "expected 64 KiB cap in evidence, got: {:?}",
+            finding.evidence
+        );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn benchmark_audit_endpoints_custom_paths_concurrency() {
+        let (base_url, server) = spawn_test_server(|path| async move {
+            if path.starts_with("/bench-") {
+                TestResponse::ok("text/plain", format!("ok:{}", path))
+                    .with_delay(Duration::from_millis(50))
+            } else {
+                TestResponse::not_found()
+            }
+        })
+        .await;
+
+        let client = test_client();
+        let custom_paths: Vec<String> = (0..40).map(|i| format!("bench-{:02}", i)).collect();
+
+        let start = Instant::now();
+        let (report, findings) = audit_endpoints(&client, &base_url, Some(&custom_paths)).await;
+        let elapsed = start.elapsed();
+
+        eprintln!(
+            "benchmark_audit_endpoints_custom_paths_concurrency: 40 paths x 50ms completed in {:?}",
+            elapsed
+        );
+
+        let custom_findings: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.id.starts_with("custom_path_"))
+            .collect();
+        assert_eq!(report.exposed_paths_count, 40);
+        assert_eq!(custom_findings.len(), 40);
+        for (i, f) in custom_findings.iter().enumerate() {
+            assert_eq!(f.id, format!("custom_path_bench-{:02}", i));
+        }
+
+        // Sequential lower bound is 40 * 50ms = 2,000ms.
+        // With concurrency=20, 40 requests should finish in ~100-300ms (well below 1,200ms).
+        assert!(
+            elapsed < Duration::from_millis(1200),
+            "expected concurrent probing well below 2,000ms sequential lower bound, took {:?}",
+            elapsed
+        );
+
+        server.abort();
     }
 }
