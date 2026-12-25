@@ -34,6 +34,9 @@ pub struct ScopedHttpClient {
     client: Client,
     target_origin: Url,
     custom_headers: HeaderMap,
+    initial_is_public: bool,
+    user_agent: Option<String>,
+    default_timeout: Duration,
 }
 
 impl ScopedHttpClient {
@@ -42,7 +45,25 @@ impl ScopedHttpClient {
             client,
             target_origin,
             custom_headers,
+            initial_is_public: false,
+            user_agent: None,
+            default_timeout: Duration::from_secs(10),
         }
+    }
+
+    pub fn with_public_origin(mut self, is_public: bool) -> Self {
+        self.initial_is_public = is_public;
+        self
+    }
+
+    pub fn with_user_agent(mut self, user_agent: Option<String>) -> Self {
+        self.user_agent = user_agent;
+        self
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.default_timeout = timeout;
+        self
     }
 
     pub fn with_target_origin(&self, target_origin: Url) -> Self {
@@ -50,6 +71,9 @@ impl ScopedHttpClient {
             client: self.client.clone(),
             target_origin,
             custom_headers: self.custom_headers.clone(),
+            initial_is_public: self.initial_is_public,
+            user_agent: self.user_agent.clone(),
+            default_timeout: self.default_timeout,
         }
     }
 
@@ -59,10 +83,12 @@ impl ScopedHttpClient {
         timeout: Option<Duration>,
     ) -> Result<Response, reqwest::Error> {
         let mut current_url = url.clone();
+        let mut current_client = self.client.clone();
         let mut allow_custom_headers = is_same_origin(&current_url, &self.target_origin);
+        let hop_timeout = timeout.unwrap_or(self.default_timeout);
 
         for hops in 0..=MAX_REDIRECTS {
-            let mut req = self.client.get(current_url.as_str());
+            let mut req = current_client.get(current_url.as_str());
             if let Some(t) = timeout {
                 req = req.timeout(t);
             }
@@ -76,13 +102,27 @@ impl ScopedHttpClient {
             {
                 if let Some(loc_str) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
                     if let Ok(next_url) = current_url.join(loc_str.trim()) {
-                        if matches!(next_url.scheme(), "http" | "https")
-                            && crate::ssrf::validate_url_host_static(&next_url).is_ok()
-                        {
-                            allow_custom_headers = allow_custom_headers
-                                && is_same_origin(&next_url, &self.target_origin);
-                            current_url = next_url;
-                            continue;
+                        if let Ok(sanitized_next) = crate::server::sanitize_url(next_url.as_str()) {
+                            if let Ok(hop_target) = crate::ssrf::resolve_and_validate_target(
+                                &sanitized_next,
+                                self.initial_is_public,
+                            )
+                            .await
+                            {
+                                if let Ok(hop_client) = crate::ssrf::build_pinned_client(
+                                    &hop_target,
+                                    hop_timeout,
+                                    self.user_agent.as_deref(),
+                                    None,
+                                    true,
+                                ) {
+                                    allow_custom_headers = allow_custom_headers
+                                        && is_same_origin(&sanitized_next, &self.target_origin);
+                                    current_url = sanitized_next;
+                                    current_client = hop_client;
+                                    continue;
+                                }
+                            }
                         }
                     }
                 }
@@ -225,7 +265,10 @@ pub async fn run_scan(
     } else {
         validated.effective_headers
     };
-    let target_client = ScopedHttpClient::new(pinned_client, parsed_url.clone(), scoped_headers);
+    let target_client = ScopedHttpClient::new(pinned_client, parsed_url.clone(), scoped_headers)
+        .with_public_origin(validated.final_target.is_public)
+        .with_user_agent(Some(user_agent_str.clone()))
+        .with_timeout(timeout);
 
     let response = validated.response;
 
@@ -904,5 +947,68 @@ mod tests {
             .await
             .expect("Explicit loopback scan should succeed without regression");
         assert_eq!(report.status_code, 200);
+    }
+
+    #[tokio::test]
+    async fn test_scoped_client_blocks_public_to_private_redirect_hop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = listener_b.local_addr().unwrap();
+        let hits_b = Arc::new(AtomicUsize::new(0));
+        let hits_b_clone = hits_b.clone();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener_b.accept().await {
+                hits_b_clone.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecret")
+                    .await;
+            }
+        });
+
+        let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = listener_a.local_addr().unwrap();
+        let redirect_target = format!("http://{}/secret", addr_b);
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener_a.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\n\r\n",
+                    redirect_target
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let target_url = Url::parse(&format!("http://{}/start", addr_a)).unwrap();
+        let raw_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let scoped = ScopedHttpClient::new(raw_client, target_url.clone(), HeaderMap::new())
+            .with_public_origin(true);
+
+        let resp = scoped
+            .get(&target_url, Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status().as_u16(),
+            302,
+            "Blocked public->loopback redirect must not be followed"
+        );
+        assert_eq!(
+            hits_b.load(Ordering::SeqCst),
+            0,
+            "Loopback redirect target must never be contacted"
+        );
     }
 }
