@@ -73,6 +73,10 @@
 
     --selection-bg: rgba(239, 68, 68, 0.25);
     --selection-text: #ffffff;
+
+    /* High-contrast WCAG 2.2 C40/C45 two-color focus indicator tokens */
+    --color-focus-ring: #22d3ee;
+    --color-focus-offset: #09090b;
   }
 
   [data-theme="swiss-light"] {
@@ -109,6 +113,10 @@
 
     --selection-bg: rgba(225, 29, 72, 0.15);
     --selection-text: #0f172a;
+
+    /* High-contrast WCAG 2.2 C40/C45 two-color focus indicator tokens */
+    --color-focus-ring: #0369a1;
+    --color-focus-offset: #ffffff;
   }
 
   html,
@@ -162,9 +170,37 @@
     color: var(--color-text-headline) !important;
   }
 
-  select:focus {
-    outline: none !important;
-    border-color: var(--color-signal-red) !important;
+  /* Global WCAG 2.2 C45 + C40 two-color keyboard focus indicator */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible,
+  [role="button"]:focus-visible,
+  [role="tab"]:focus-visible,
+  [role="checkbox"]:focus-visible,
+  [role="switch"]:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--color-focus-offset);
+  }
+
+  .sr-only:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+
+  select:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  select:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--color-focus-offset);
+    border-color: var(--color-focus-ring) !important;
   }
 
   input,
@@ -225,6 +261,31 @@
   background: var(--color-text-muted);
 }
 
+/* Shared Accessible Focus Ring Utilities */
+.focus-ring-inset:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--color-focus-offset);
+}
+
+.focus-ring-within:focus-within {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-focus-offset);
+}
+
+.focus-ring-within input:focus-visible,
+.focus-ring-within select:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.peer:focus-visible ~ .focus-ring-indicator {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-focus-offset);
+}
+
 /* Tactical Slider Range Controls - Vertical Bar Thumb (|) */
 input[type="range"] {
   -webkit-appearance: none;
@@ -233,11 +294,16 @@ input[type="range"] {
   background: var(--color-surface-container-high, #333333);
   border-radius: 2px;
   cursor: pointer;
+}
+
+input[type="range"]:focus:not(:focus-visible) {
   outline: none;
 }
 
-input[type="range"]:focus {
-  outline: none;
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 5px;
+  box-shadow: 0 0 0 2px var(--color-focus-offset);
 }
 
 /* WebKit / Chromium / Blink / Safari */

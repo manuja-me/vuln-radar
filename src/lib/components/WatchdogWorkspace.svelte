@@ -82,13 +82,13 @@
             type="text"
             bind:value={newUrl}
             placeholder="https://example.com"
-            class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface outline-none focus:border-outline"
+            class="w-full h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface focus:border-outline"
           />
         </div>
         <div class="flex items-center gap-2">
           <select
             bind:value={selectedInterval}
-            class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface outline-none cursor-pointer flex-1"
+            class="h-9 px-3 text-xs bg-surface-container-lowest rounded border border-surface-container-high font-mono text-on-surface cursor-pointer flex-1"
           >
             <option value={1}>Every 1 Hour</option>
             <option value={6}>Every 6 Hours</option>

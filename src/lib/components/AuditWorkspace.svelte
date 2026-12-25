@@ -7,6 +7,7 @@
     type ScanReport,
     type Severity,
   } from "$lib/types";
+  import AccessibleCheckbox from "./AccessibleCheckbox.svelte";
   import FindingCard from "./FindingCard.svelte";
   import {
     AlertOctagon,
@@ -154,7 +155,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
       <!-- Target Input Group -->
       <div
-        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-surface-container-high focus-within:border-outline transition-colors"
+        class="flex items-center flex-1 min-w-[200px] sm:min-w-[280px] h-10 bg-surface-container-lowest px-3.5 rounded border border-surface-container-high focus-within:border-outline focus-ring-within transition-colors"
       >
         <span
           class="px-2 py-0.5 rounded font-mono text-[10px] bg-tertiary/10 text-tertiary tracking-wider font-bold mr-2.5"
@@ -164,7 +165,7 @@
         <div class="flex items-center flex-1 min-w-0 font-mono text-xs text-on-surface">
           <input
             id="target-url-input"
-            class="bg-transparent border-0 outline-none w-full text-on-surface focus:text-secondary selection:bg-surface-container-highest"
+            class="bg-transparent border-0 w-full text-on-surface focus:text-secondary selection:bg-surface-container-highest"
             spellcheck="false"
             type="text"
             placeholder="Enter target URL or IP..."
@@ -287,43 +288,15 @@
     >
       <div class="flex items-center gap-5 sm:gap-6 flex-wrap">
         <!-- Subdomains -->
-        <label
-          class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
-        >
-          <input type="checkbox" bind:checked={scanOptions.include_subdomains} class="sr-only" />
-          <div
-            class="w-4 h-4 rounded flex items-center justify-center border transition-colors {scanOptions.include_subdomains
-              ? 'bg-primary border-primary text-on-primary'
-              : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
-          >
-            {#if scanOptions.include_subdomains}
-              <Check class="w-2.5 h-2.5 stroke-[3]" />
-            {/if}
-          </div>
-          <span>Subdomains</span>
-        </label>
+        <AccessibleCheckbox bind:checked={scanOptions.include_subdomains} label="Subdomains" />
 
         <!-- Port Scan Toggle & Profile -->
         <div class="flex items-center gap-2">
-          <label
-            class="flex items-center gap-2 cursor-pointer text-on-surface-variant hover:text-on-surface select-none group"
-          >
-            <input type="checkbox" bind:checked={scanOptions.enable_port_scan} class="sr-only" />
-            <div
-              class="w-4 h-4 rounded flex items-center justify-center border transition-colors {scanOptions.enable_port_scan
-                ? 'bg-primary border-primary text-on-primary'
-                : 'bg-surface-container-lowest border-surface-container-high group-hover:border-outline'}"
-            >
-              {#if scanOptions.enable_port_scan}
-                <Check class="w-2.5 h-2.5 stroke-[3]" />
-              {/if}
-            </div>
-            <span>Port Recon</span>
-          </label>
+          <AccessibleCheckbox bind:checked={scanOptions.enable_port_scan} label="Port Recon" />
           {#if scanOptions.enable_port_scan}
             <select
               bind:value={scanOptions.port_scan_profile}
-              class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs outline-none ml-1 cursor-pointer"
+              class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs ml-1 cursor-pointer"
             >
               <option value="top20">Top 20</option>
               <option value="top100">Top 100</option>
@@ -338,7 +311,7 @@
           <span class="text-outline">Timeout:</span>
           <select
             bind:value={scanOptions.timeout_seconds}
-            class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs outline-none cursor-pointer"
+            class="bg-surface-container-lowest text-on-surface border border-surface-container-high rounded px-2 py-1 text-xs cursor-pointer"
           >
             <option value={5}>5s</option>
             <option value={10}>10s</option>
@@ -697,7 +670,7 @@
     >
       <!-- Monospace Search Query Input -->
       <div
-        class="h-9.5 flex items-center gap-2.5 bg-surface-container-lowest px-3.5 rounded min-w-[240px] flex-1 border border-surface-container-high focus-within:border-outline transition-colors"
+        class="h-9.5 flex items-center gap-2.5 bg-surface-container-lowest px-3.5 rounded min-w-[240px] flex-1 border border-surface-container-high focus-within:border-outline focus-ring-within transition-colors"
       >
         <Search class="w-3.5 h-3.5 text-outline flex-shrink-0" />
         <input
@@ -705,7 +678,7 @@
           bind:value={searchQuery}
           placeholder="Filter by CVE, header, endpoint, vector..."
           type="text"
-          class="bg-transparent border-0 outline-none font-mono text-xs text-on-surface w-full placeholder:text-outline"
+          class="bg-transparent border-0 font-mono text-xs text-on-surface w-full placeholder:text-outline"
         />
         <span class="font-mono text-[10px] text-outline bg-surface-container px-1.5 py-0.5 rounded">
           /
@@ -774,12 +747,12 @@
       <!-- OWASP Classification & Sort Dropdowns -->
       <div class="flex items-center gap-2.5">
         <div
-          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high"
+          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high focus-ring-within"
         >
           <span class="text-outline">Category:</span>
           <select
             bind:value={selectedCategory}
-            class="bg-transparent border-0 outline-none text-on-surface font-mono text-xs cursor-pointer"
+            class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
           >
             <option value="all">All</option>
             {#each CATEGORY_OPTIONS as category}
@@ -788,12 +761,12 @@
           </select>
         </div>
         <div
-          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high"
+          class="h-9 bg-surface-container-lowest px-3 rounded flex items-center gap-2 font-mono text-xs text-on-surface border border-surface-container-high focus-ring-within"
         >
           <span class="text-outline">Sort:</span>
           <select
             bind:value={sortFindingsBy}
-            class="bg-transparent border-0 outline-none text-on-surface font-mono text-xs cursor-pointer"
+            class="bg-transparent border-0 text-on-surface font-mono text-xs cursor-pointer"
           >
             <option value="severity">Severity</option>
             <option value="title">Title</option>
