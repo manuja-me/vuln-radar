@@ -78,7 +78,8 @@
             </div>
             <div class="text-[11px] text-outline uppercase">
               {new Date(item.scanned_at).toLocaleString()} • {item.total_findings} FINDINGS ({item.critical_count}
-              CRITICAL)
+              CRITICAL){#if item.suppressed_count}
+                • {item.suppressed_count} SUPPRESSED{/if}
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">

@@ -2,21 +2,30 @@
   import {
     CATEGORY_OPTIONS,
     SEVERITY_DEDUCTIONS,
+    TRIAGE_STATUS_LABELS,
+    isSuppressedStatus,
     type Category,
     type ScanOptions,
     type ScanReport,
     type Severity,
+    type TriageChangePayload,
+    type TriageRule,
   } from "$lib/types";
   import FindingCard from "./FindingCard.svelte";
   import {
     Check,
     CheckCircle2,
     Database,
+    EyeOff,
     FileDown,
+    Filter,
+    Globe,
     Search,
+    Server,
     ShieldAlert,
     Sliders,
     Terminal,
+    Trash2,
     X,
   } from "lucide-svelte";
 
@@ -25,7 +34,10 @@
     report = null,
     isScanning = false,
     scanOptions = $bindable(),
+    triageRules = [],
     onScan,
+    onTriageChange,
+    onDeleteTriageRule,
     onOpenExecutiveReport,
     onOpenExport,
     onOpenSettings,
@@ -35,7 +47,10 @@
     report: ScanReport | null;
     isScanning: boolean;
     scanOptions: ScanOptions;
+    triageRules?: TriageRule[];
     onScan: (url?: string) => void;
+    onTriageChange?: (payload: TriageChangePayload) => Promise<void> | void;
+    onDeleteTriageRule?: (ruleId: string) => Promise<void> | void;
     onOpenExecutiveReport?: () => void;
     onOpenExport?: () => void;
     onOpenSettings?: () => void;
@@ -45,7 +60,9 @@
   let searchQuery = $state("");
   let selectedSeverity = $state<Severity | "all">("all");
   let selectedCategory = $state<Category | "all">("all");
+  let triageFilter = $state<"active" | "suppressed" | "all">("active");
   let sortFindingsBy = $state<"severity" | "title" | "category">("severity");
+  let showRulesPanel = $state(false);
   let copiedCurl = $state(false);
 
   const severityWeights: Record<Severity, number> = {
@@ -56,9 +73,34 @@
     info: 1,
   };
 
+  const activeFindings = $derived(
+    report ? report.findings.filter((f) => !isSuppressedStatus(f.triage_status)) : []
+  );
+
+  const suppressedFindings = $derived(
+    report ? report.findings.filter((f) => isSuppressedStatus(f.triage_status)) : []
+  );
+
+  const suppressedCount = $derived(suppressedFindings.length);
+
+  const ruleMap = $derived.by(() => {
+    const map = new Map<string, TriageRule>();
+    for (const rule of triageRules) {
+      map.set(rule.id, rule);
+    }
+    return map;
+  });
+
+  const triageScopedFindings = $derived.by(() => {
+    if (!report) return [];
+    if (triageFilter === "active") return activeFindings;
+    if (triageFilter === "suppressed") return suppressedFindings;
+    return report.findings;
+  });
+
   const filteredFindings = $derived.by(() => {
     if (!report) return [];
-    let list = report.findings.filter((finding) => {
+    let list = triageScopedFindings.filter((finding) => {
       if (selectedSeverity !== "all" && finding.severity !== selectedSeverity) {
         return false;
       }
@@ -67,11 +109,15 @@
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
+        const matchesId = finding.id.toLowerCase().includes(q);
         const matchesTitle = finding.title.toLowerCase().includes(q);
         const matchesDesc = finding.description.toLowerCase().includes(q);
         const matchesOwasp = finding.owasp_category.toLowerCase().includes(q);
         const matchesCve = finding.cve_id?.toLowerCase().includes(q) || false;
-        return matchesTitle || matchesDesc || matchesOwasp || matchesCve;
+        const matchesNote = finding.triage_note?.toLowerCase().includes(q) || false;
+        return (
+          matchesId || matchesTitle || matchesDesc || matchesOwasp || matchesCve || matchesNote
+        );
       }
       return true;
     });
@@ -99,21 +145,12 @@
     return "F";
   });
 
-  const criticalCount = $derived(
-    report ? report.findings.filter((f) => f.severity === "critical").length : 0
-  );
-  const highCount = $derived(
-    report ? report.findings.filter((f) => f.severity === "high").length : 0
-  );
-  const medCount = $derived(
-    report ? report.findings.filter((f) => f.severity === "medium").length : 0
-  );
-  const lowCount = $derived(
-    report ? report.findings.filter((f) => f.severity === "low").length : 0
-  );
-  const infoCount = $derived(
-    report ? report.findings.filter((f) => f.severity === "info").length : 0
-  );
+  // Active (unsuppressed) counts match score deductions
+  const criticalCount = $derived(activeFindings.filter((f) => f.severity === "critical").length);
+  const highCount = $derived(activeFindings.filter((f) => f.severity === "high").length);
+  const medCount = $derived(activeFindings.filter((f) => f.severity === "medium").length);
+  const lowCount = $derived(activeFindings.filter((f) => f.severity === "low").length);
+  const infoCount = $derived(activeFindings.filter((f) => f.severity === "info").length);
 
   function toggleSeverityFilter(severity: Severity) {
     selectedSeverity = selectedSeverity === severity ? "all" : severity;
@@ -370,21 +407,35 @@
       </div>
 
       <!-- Center Metric Hero -->
-      <div class="my-4 sm:my-5 flex items-baseline gap-1.5">
-        {#if postureScore !== null}
-          <span
-            class="text-4xl sm:text-5xl leading-none font-extrabold text-on-surface tracking-tight font-mono"
+      <div class="my-4 sm:my-5 flex items-baseline justify-between gap-2">
+        <div class="flex items-baseline gap-1.5">
+          {#if postureScore !== null}
+            <span
+              class="text-4xl sm:text-5xl leading-none font-extrabold text-on-surface tracking-tight font-mono"
+            >
+              {postureScore}
+            </span>
+          {:else}
+            <span
+              class="text-3xl sm:text-4xl leading-none font-normal text-on-surface-variant font-mono"
+            >
+              —
+            </span>
+          {/if}
+          <span class="font-code-inline text-base text-outline">/100</span>
+        </div>
+
+        {#if suppressedCount > 0}
+          <button
+            type="button"
+            onclick={() => (triageFilter = triageFilter === "suppressed" ? "active" : "suppressed")}
+            class="px-2 py-1 rounded text-[10px] font-mono font-bold uppercase inline-flex items-center gap-1.5 bg-surface-container-highest text-on-surface-variant border border-outline/40 hover:border-primary hover:text-primary transition-colors cursor-pointer"
+            title="View suppressed findings excluded from score"
           >
-            {postureScore}
-          </span>
-        {:else}
-          <span
-            class="text-3xl sm:text-4xl leading-none font-normal text-on-surface-variant font-mono"
-          >
-            —
-          </span>
+            <EyeOff class="w-3 h-3" />
+            <span>{suppressedCount} Suppressed</span>
+          </button>
         {/if}
-        <span class="font-code-inline text-base text-outline">/100</span>
       </div>
 
       <!-- Segmented Calibrated Bar Metric (10 ticks) -->
@@ -422,11 +473,18 @@
         type="button"
         aria-pressed={selectedSeverity === "critical"}
         onclick={() => toggleSeverityFilter("critical")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'critical' ? 'border-error ring-1 ring-error/40' : 'border-surface-container-high hover:border-error/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'critical'
+          ? 'border-error ring-1 ring-error/40'
+          : 'border-surface-container-high hover:border-error/60'}"
       >
         <div class="flex items-center justify-between w-full font-label-sm text-outline">
           <span class="font-semibold tracking-wider text-[11px]">CRITICAL</span>
-          <span class="font-code-inline text-[11px] {criticalCount > 0 ? 'text-error' : 'text-tertiary'}">
+          <span
+            class="font-code-inline text-[11px] {criticalCount > 0
+              ? 'text-error'
+              : 'text-tertiary'}"
+          >
             {criticalCount > 0 ? `-${criticalCount * SEVERITY_DEDUCTIONS.critical} PTS` : "0 PTS"}
           </span>
         </div>
@@ -458,12 +516,17 @@
         type="button"
         aria-pressed={selectedSeverity === "high"}
         onclick={() => toggleSeverityFilter("high")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'high' ? 'border-primary-container ring-1 ring-primary-container/40' : 'border-surface-container-high hover:border-primary-container/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'high'
+          ? 'border-primary-container ring-1 ring-primary-container/40'
+          : 'border-surface-container-high hover:border-primary-container/60'}"
       >
         <div class="absolute top-0 left-0 w-full h-0.5 bg-primary-container"></div>
         <div class="flex items-center justify-between w-full font-label-sm text-primary-container">
           <span class="font-semibold tracking-wider text-[11px]">HIGH</span>
-          <span class="font-code-inline text-[11px] font-medium">{highCount > 0 ? `-${highCount * SEVERITY_DEDUCTIONS.high} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px] font-medium">
+            {highCount > 0 ? `-${highCount * SEVERITY_DEDUCTIONS.high} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-primary-container font-mono">{highCount}</span>
@@ -485,12 +548,17 @@
         type="button"
         aria-pressed={selectedSeverity === "medium"}
         onclick={() => toggleSeverityFilter("medium")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'medium' ? 'border-primary ring-1 ring-primary/40' : 'border-surface-container-high hover:border-primary/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'medium'
+          ? 'border-primary ring-1 ring-primary/40'
+          : 'border-surface-container-high hover:border-primary/60'}"
       >
         <div class="absolute top-0 left-0 w-full h-0.5 bg-primary"></div>
         <div class="flex items-center justify-between w-full font-label-sm text-primary">
           <span class="font-semibold tracking-wider text-[11px]">MEDIUM</span>
-          <span class="font-code-inline text-[11px] font-medium">{medCount > 0 ? `-${medCount * SEVERITY_DEDUCTIONS.medium} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px] font-medium">
+            {medCount > 0 ? `-${medCount * SEVERITY_DEDUCTIONS.medium} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-primary font-mono">{medCount}</span>
@@ -507,12 +575,17 @@
         type="button"
         aria-pressed={selectedSeverity === "low"}
         onclick={() => toggleSeverityFilter("low")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'low' ? 'border-secondary ring-1 ring-secondary/40' : 'border-surface-container-high hover:border-secondary/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between relative overflow-hidden border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'low'
+          ? 'border-secondary ring-1 ring-secondary/40'
+          : 'border-surface-container-high hover:border-secondary/60'}"
       >
         <div class="absolute top-0 left-0 w-full h-0.5 bg-secondary"></div>
         <div class="flex items-center justify-between w-full font-label-sm text-secondary">
           <span class="font-semibold tracking-wider text-[11px]">LOW</span>
-          <span class="font-code-inline text-[11px] font-medium">{lowCount > 0 ? `-${lowCount * SEVERITY_DEDUCTIONS.low} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px] font-medium">
+            {lowCount > 0 ? `-${lowCount * SEVERITY_DEDUCTIONS.low} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-secondary font-mono">{lowCount}</span>
@@ -529,11 +602,16 @@
         type="button"
         aria-pressed={selectedSeverity === "info"}
         onclick={() => toggleSeverityFilter("info")}
-        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between border shadow-xs cursor-pointer transition-colors {selectedSeverity === 'info' ? 'border-outline ring-1 ring-outline/40' : 'border-surface-container-high hover:border-outline/60'}"
+        class="text-left bg-surface-container-low p-4 rounded-lg flex flex-col justify-between border shadow-xs cursor-pointer transition-colors {selectedSeverity ===
+        'info'
+          ? 'border-outline ring-1 ring-outline/40'
+          : 'border-surface-container-high hover:border-outline/60'}"
       >
         <div class="flex items-center justify-between w-full font-label-sm text-outline">
           <span class="font-semibold tracking-wider text-[11px]">INFO</span>
-          <span class="font-code-inline text-[11px]">{infoCount > 0 ? `-${infoCount * SEVERITY_DEDUCTIONS.info} PTS` : "0 PTS"}</span>
+          <span class="font-code-inline text-[11px]">
+            {infoCount > 0 ? `-${infoCount * SEVERITY_DEDUCTIONS.info} PTS` : "0 PTS"}
+          </span>
         </div>
         <div class="my-3">
           <span class="text-2xl font-bold text-on-surface-variant font-mono">{infoCount}</span>
@@ -569,6 +647,53 @@
         </span>
       </div>
 
+      <!-- Triage Status Filter & Rules Manager -->
+      <div class="flex items-center gap-1.5 font-mono text-xs flex-wrap">
+        <button
+          type="button"
+          onclick={() => (triageFilter = "active")}
+          class="h-9 px-3 rounded transition-colors cursor-pointer border {triageFilter === 'active'
+            ? 'bg-on-surface text-surface-container-lowest border-on-surface font-bold'
+            : 'bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant border-surface-container-high'}"
+        >
+          Active ({activeFindings.length})
+        </button>
+        <button
+          type="button"
+          onclick={() => (triageFilter = "suppressed")}
+          class="h-9 px-3 rounded transition-colors cursor-pointer border inline-flex items-center gap-1.5 {triageFilter ===
+          'suppressed'
+            ? 'bg-primary text-on-primary border-primary font-bold'
+            : 'bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant border-surface-container-high'}"
+        >
+          <EyeOff class="w-3 h-3" />
+          <span>Suppressed ({suppressedCount})</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => (triageFilter = "all")}
+          class="h-9 px-3 rounded transition-colors cursor-pointer border {triageFilter === 'all'
+            ? 'bg-surface-container-highest text-on-surface border-outline/50 font-bold'
+            : 'bg-surface-container-lowest hover:bg-surface-container text-outline border-surface-container-high'}"
+        >
+          All ({report?.findings.length || 0})
+        </button>
+
+        {#if onDeleteTriageRule}
+          <button
+            type="button"
+            onclick={() => (showRulesPanel = !showRulesPanel)}
+            class="h-9 px-3 rounded transition-colors cursor-pointer border inline-flex items-center gap-1.5 {showRulesPanel
+              ? 'bg-secondary/15 text-secondary border-secondary/40 font-bold'
+              : 'bg-surface-container-lowest hover:bg-surface-container text-outline border-surface-container-high'}"
+            title="Manage saved SQLite triage & suppression rules"
+          >
+            <Filter class="w-3 h-3" />
+            <span>Rules ({triageRules.length})</span>
+          </button>
+        {/if}
+      </div>
+
       <!-- Severity Filter Buttons -->
       <div class="flex items-center gap-1.5 font-mono text-xs flex-wrap">
         <button
@@ -578,12 +703,15 @@
             ? 'bg-surface-container-highest text-on-surface font-bold'
             : 'bg-surface-container-lowest hover:bg-surface-container text-outline'}"
         >
-          All ({report?.findings.length || 0})
+          All ({triageScopedFindings.length})
         </button>
         <button
           type="button"
           onclick={() => (selectedSeverity = "critical")}
-          class="h-9 px-3.5 rounded transition-colors cursor-pointer {selectedSeverity === 'critical' ? 'bg-error text-on-primary font-bold' : 'bg-surface-container-lowest hover:bg-surface-container text-error'}"
+          class="h-9 px-3.5 rounded transition-colors cursor-pointer {selectedSeverity ===
+          'critical'
+            ? 'bg-error text-on-primary font-bold'
+            : 'bg-surface-container-lowest hover:bg-surface-container text-error'}"
         >
           Critical ({criticalCount})
         </button>
@@ -657,6 +785,90 @@
       </div>
     </div>
 
+    <!-- Saved Triage & Suppression Rules Panel -->
+    {#if showRulesPanel}
+      <div
+        class="bg-surface-container-low border border-surface-container-high rounded-lg p-4 space-y-3 font-mono text-xs"
+      >
+        <div
+          class="flex items-center justify-between border-b border-surface-container-high pb-2.5"
+        >
+          <div>
+            <h3 class="font-bold text-on-surface uppercase tracking-wider text-xs">
+              Saved Triage & Suppression Rules ({triageRules.length})
+            </h3>
+            <p class="text-[11px] text-outline mt-0.5 font-sans">
+              Rules persist in SQLite and automatically apply to manual audits, batch scans, and
+              Watchdog checks.
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick={() => (showRulesPanel = false)}
+            class="p-1 text-outline hover:text-on-surface rounded cursor-pointer"
+            aria-label="Close triage rules panel"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        {#if triageRules.length === 0}
+          <p class="text-outline text-xs py-3 text-center">
+            No triage rules saved yet. Expand any finding card below to mark it as False Positive,
+            Accepted Risk, or Confirmed.
+          </p>
+        {:else}
+          <div class="space-y-2 max-h-64 overflow-y-auto">
+            {#each triageRules as rule (rule.id)}
+              <div
+                class="p-2.5 bg-surface-container-lowest border border-surface-container-high rounded flex items-center justify-between gap-3"
+              >
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span
+                      class="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded border inline-flex items-center gap-1 {rule.host_scope ===
+                      '*'
+                        ? 'bg-primary/15 text-primary border-primary/40'
+                        : 'bg-surface-container text-on-surface border-surface-container-high'}"
+                    >
+                      {#if rule.host_scope === "*"}
+                        <Globe class="w-2.5 h-2.5" />
+                        <span>ALL HOSTS (*)</span>
+                      {:else}
+                        <Server class="w-2.5 h-2.5" />
+                        <span>{rule.host_scope}</span>
+                      {/if}
+                    </span>
+                    <span class="font-bold text-on-surface text-xs">{rule.finding_id}</span>
+                    <span
+                      class="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-surface-container-highest text-on-surface-variant"
+                    >
+                      {TRIAGE_STATUS_LABELS[rule.status]}
+                    </span>
+                  </div>
+                  {#if rule.note}
+                    <p class="text-[11px] text-on-surface-variant font-sans truncate">
+                      Note: {rule.note}
+                    </p>
+                  {/if}
+                </div>
+                {#if onDeleteTriageRule}
+                  <button
+                    type="button"
+                    onclick={() => onDeleteTriageRule(rule.id)}
+                    class="p-1.5 text-outline hover:text-error hover:bg-surface-container rounded transition-colors cursor-pointer shrink-0"
+                    title="Delete rule and recalculate score"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+
     <!-- Findings Card List -->
     <div class="flex flex-col gap-3">
       {#if report}
@@ -665,14 +877,34 @@
             class="p-12 text-center bg-surface-container-low rounded border border-surface-container-high text-outline font-mono"
           >
             <CheckCircle2 class="w-8 h-8 text-tertiary mx-auto mb-2 opacity-80" />
-            <p class="font-bold text-on-surface">No findings match active filter.</p>
+            <p class="font-bold text-on-surface">
+              {#if triageFilter === "active" && suppressedCount > 0 && selectedSeverity === "all" && selectedCategory === "all" && !searchQuery.trim()}
+                All findings on this target are currently suppressed.
+              {:else if triageFilter === "suppressed" && suppressedCount === 0}
+                No suppressed findings for this scan.
+              {:else}
+                No findings match active filter.
+              {/if}
+            </p>
             <p class="text-xs mt-1 text-outline">
-              Adjust severity or category selectors to view other security telemetry.
+              {#if triageFilter === "active" && suppressedCount > 0}
+                Switch to Suppressed ({suppressedCount}) or All to inspect or restore triaged
+                findings.
+              {:else}
+                Adjust triage, severity, or category selectors to view other security telemetry.
+              {/if}
             </p>
           </div>
         {:else}
           {#each filteredFindings as finding (finding.id)}
-            <FindingCard {finding} targetUrl={report.target_url} />
+            <FindingCard
+              {finding}
+              targetUrl={report.target_url}
+              matchedRule={finding.triage_rule_id
+                ? (ruleMap.get(finding.triage_rule_id) ?? null)
+                : null}
+              {onTriageChange}
+            />
           {/each}
         {/if}
       {:else}

@@ -274,6 +274,9 @@ pub async fn audit_endpoints(
                                 owasp_category: "A01:2021-Broken Access Control".to_string(),
                                 cve_id: None,
                                 references: vec!["https://owasp.org/Top10/A01_2021-Broken_Access_Control/".to_string()],
+                                triage_status: crate::models::TriageStatus::Open,
+                                triage_note: None,
+                                triage_rule_id: None,
                             });
                         }
                     }

@@ -39,6 +39,72 @@ pub enum Category {
     RceRisk,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TriageStatus {
+    #[default]
+    Open,
+    Confirmed,
+    FalsePositive,
+    AcceptedRisk,
+}
+
+impl TriageStatus {
+    pub fn is_suppressed(&self) -> bool {
+        matches!(
+            self,
+            TriageStatus::FalsePositive | TriageStatus::AcceptedRisk
+        )
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TriageStatus::Open => "open",
+            TriageStatus::Confirmed => "confirmed",
+            TriageStatus::FalsePositive => "false_positive",
+            TriageStatus::AcceptedRisk => "accepted_risk",
+        }
+    }
+
+    pub fn display_label(&self) -> &'static str {
+        match self {
+            TriageStatus::Open => "Open",
+            TriageStatus::Confirmed => "Confirmed",
+            TriageStatus::FalsePositive => "False Positive",
+            TriageStatus::AcceptedRisk => "Accepted Risk",
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim().to_lowercase().as_str() {
+            "confirmed" => TriageStatus::Confirmed,
+            "false_positive" | "false-positive" => TriageStatus::FalsePositive,
+            "accepted_risk" | "accepted-risk" => TriageStatus::AcceptedRisk,
+            _ => TriageStatus::Open,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TriageRule {
+    pub id: String,
+    pub host_scope: String,
+    pub finding_id: String,
+    #[serde(default)]
+    pub evidence_match: Option<String>,
+    pub status: TriageStatus,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TriageUpdateResult {
+    pub rule: Option<TriageRule>,
+    pub report: Option<ScanReport>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
     pub id: String,
@@ -52,6 +118,12 @@ pub struct Finding {
     pub owasp_category: String,
     pub cve_id: Option<String>,
     pub references: Vec<String>,
+    #[serde(default)]
+    pub triage_status: TriageStatus,
+    #[serde(default)]
+    pub triage_note: Option<String>,
+    #[serde(default)]
+    pub triage_rule_id: Option<String>,
 }
 
 impl Finding {
@@ -77,6 +149,9 @@ impl Finding {
             owasp_category: owasp_category.into(),
             cve_id: None,
             references: Vec::new(),
+            triage_status: TriageStatus::Open,
+            triage_note: None,
+            triage_rule_id: None,
         }
     }
 
@@ -109,6 +184,8 @@ pub struct ScanSummary {
     pub medium_count: usize,
     pub low_count: usize,
     pub info_count: usize,
+    #[serde(default)]
+    pub suppressed_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -220,6 +297,8 @@ pub struct ScanReport {
     pub medium_count: usize,
     pub low_count: usize,
     pub info_count: usize,
+    #[serde(default)]
+    pub suppressed_count: usize,
     pub findings: Vec<Finding>,
     pub server_info: Option<String>,
     pub technologies_detected: Vec<String>,
