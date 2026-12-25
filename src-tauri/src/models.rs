@@ -377,7 +377,7 @@ pub struct PathProbeResult {
     pub response_time_ms: u64,
     pub has_content: bool,
     pub is_found: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
 }
 
