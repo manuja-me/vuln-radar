@@ -1021,6 +1021,7 @@ mod tests {
             vec!["/imds-redirect".to_string(), "/ok".to_string()],
             Some(3),
             Some(4),
+            None,
         )
         .await
         .expect("analyze_paths should succeed for explicit loopback target");
@@ -1044,6 +1045,7 @@ mod tests {
             vec!["/latest/meta-data".to_string()],
             Some(2),
             Some(2),
+            None,
         )
         .await;
         assert!(res.is_err());
