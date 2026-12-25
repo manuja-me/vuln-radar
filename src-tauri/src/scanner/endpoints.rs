@@ -170,6 +170,10 @@ pub async fn audit_endpoints(
         }
 
         if !sensitive_disallowed.is_empty() {
+            let robots_url_str = base_url
+                .join("/robots.txt")
+                .map(|u| u.to_string())
+                .unwrap_or_else(|_| base_url.to_string());
             findings.push(
                 Finding::new(
                     "robots-sensitive-paths-exposed",
@@ -186,6 +190,10 @@ pub async fn audit_endpoints(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(sensitive_disallowed.join("\n"))
+                .with_repro_command(format!(
+                    "curl -i -s -k {}",
+                    crate::scanner::shell_quote(&robots_url_str)
+                ))
                 .with_refs(&["https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/01-Information_Gathering/03-Review_Webserver_Metafiles_for_Information_Leakage"]),
             );
         }
@@ -203,6 +211,10 @@ pub async fn audit_endpoints(
     }
 
     if !report.security_txt_found {
+        let sec_url_str = base_url
+            .join("/.well-known/security.txt")
+            .map(|u| u.to_string())
+            .unwrap_or_else(|_| base_url.to_string());
         findings.push(
             Finding::new(
                 "missing-security-txt",
@@ -214,6 +226,10 @@ pub async fn audit_endpoints(
                 "Deploy a security.txt file under the /.well-known/ directory specifying Contact, Expires, and Encryption keys according to RFC 9116.",
                 "A05:2021-Security Misconfiguration",
             )
+            .with_repro_command(format!(
+                "curl -i -s -k {}",
+                crate::scanner::shell_quote(&sec_url_str)
+            ))
             .with_refs(&[
                 "https://securitytxt.org/",
                 "https://www.rfc-editor.org/rfc/rfc9116",
@@ -273,6 +289,11 @@ pub async fn audit_endpoints(
                                 evidence: Some(format!("HTTP {} {}\nContent-Type: {}\nLength: {} bytes", status, probe_url, ct, body.len())),
                                 owasp_category: "A01:2021-Broken Access Control".to_string(),
                                 cve_id: None,
+                                cvss_score: None,
+                                repro_command: Some(format!(
+                                    "curl -i -s -k {}",
+                                    crate::scanner::shell_quote(probe_url.as_str())
+                                )),
                                 references: vec!["https://owasp.org/Top10/A01_2021-Broken_Access_Control/".to_string()],
                             });
                         }
@@ -735,6 +756,10 @@ async fn probe_vulnerable_paths(
                 probe.owasp_category,
             )
             .with_evidence(evidence_lines.join("\n"))
+            .with_repro_command(format!(
+                "curl -i -s -k {}",
+                crate::scanner::shell_quote(target_url.as_str())
+            ))
             .with_refs(probe.references);
             if let Some(cve) = probe.cve_id {
                 f = f.with_cve(cve);

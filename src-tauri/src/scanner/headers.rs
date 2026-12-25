@@ -386,3 +386,24 @@ pub fn analyze_headers(headers: &HeaderMap, is_https: bool) -> Vec<Finding> {
 
     findings
 }
+
+pub fn attach_repro_commands(findings: &mut [Finding], target_url: &str) {
+    let quoted_url = crate::scanner::shell_quote(target_url);
+    for finding in findings {
+        if finding.repro_command.is_none() {
+            let cmd = match finding.id.as_str() {
+                "cors-null-origin-allowed" => {
+                    format!(r#"curl -I -s -k -H "Origin: null" {}"#, quoted_url)
+                }
+                "cors-wildcard-credentials" => {
+                    format!(
+                        r#"curl -I -s -k -H "Origin: https://evil.example" {}"#,
+                        quoted_url
+                    )
+                }
+                _ => format!("curl -I -s -k -L {}", quoted_url),
+            };
+            finding.repro_command = Some(cmd);
+        }
+    }
+}

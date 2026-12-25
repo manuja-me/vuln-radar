@@ -8,6 +8,47 @@ export const SEVERITY_DEDUCTIONS: Record<Severity, number> = {
   info: 1,
 };
 
+export interface SeverityDeductions {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  info: number;
+}
+
+/**
+ * Canonical letter grade fallback matching `grade_for_score` in `src-tauri/src/models.rs`.
+ */
+export function gradeForScore(score: number): string {
+  if (score >= 95) return "A+";
+  if (score >= 90) return "A";
+  if (score >= 80) return "B+";
+  if (score >= 70) return "B";
+  if (score >= 60) return "C";
+  if (score >= 50) return "D";
+  return "F";
+}
+
+export function getSeverityDeductions(report: ScanReport | null): SeverityDeductions {
+  if (!report) {
+    return { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  }
+  if (report.severity_deductions) {
+    return report.severity_deductions;
+  }
+  const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  for (const finding of report.findings) {
+    counts[finding.severity] += 1;
+  }
+  return {
+    critical: counts.critical * SEVERITY_DEDUCTIONS.critical,
+    high: counts.high * SEVERITY_DEDUCTIONS.high,
+    medium: counts.medium * SEVERITY_DEDUCTIONS.medium,
+    low: counts.low * SEVERITY_DEDUCTIONS.low,
+    info: counts.info * SEVERITY_DEDUCTIONS.info,
+  };
+}
+
 export type Category =
   | "security_headers"
   | "cookie_security"
@@ -52,6 +93,8 @@ export interface Finding {
   evidence?: string | null;
   owasp_category: string;
   cve_id?: string | null;
+  cvss_score?: number | null;
+  repro_command?: string | null;
   references: string[];
 }
 
@@ -190,6 +233,8 @@ export interface ScanReport {
   status_code: number;
   response_time_ms: number;
   security_score: number;
+  security_grade?: string | null;
+  severity_deductions?: SeverityDeductions | null;
   total_findings: number;
   critical_count: number;
   high_count: number;

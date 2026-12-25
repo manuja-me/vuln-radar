@@ -336,6 +336,7 @@ pub async fn audit_ports(
 
     // 2. Generate Security Findings for risky open ports
     for op in &open_ports {
+        let port_repro = format!("nc -vz -w 3 {} {}", clean_host, op.port);
         match op.port {
             23 => findings.push(
                 Finding::new(
@@ -349,6 +350,7 @@ pub async fn audit_ports(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(format!("Port 23/TCP open. Banner: {}", op.banner.as_deref().unwrap_or("N/A")))
+                .with_repro_command(port_repro)
                 .with_refs(&[
                     "https://cwe.mitre.org/data/definitions/319.html",
                     "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/01-Information_Gathering/02-Fingerprint_Web_Server",
@@ -366,6 +368,7 @@ pub async fn audit_ports(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(format!("Port 21/TCP open. Banner: {}", op.banner.as_deref().unwrap_or("N/A")))
+                .with_repro_command(port_repro)
                 .with_refs(&["https://cwe.mitre.org/data/definitions/319.html"]),
             ),
             135 | 139 | 445 => findings.push(
@@ -380,6 +383,7 @@ pub async fn audit_ports(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(format!("Port {}/TCP open ({})", op.port, op.service))
+                .with_repro_command(port_repro)
                 .with_refs(&["https://www.cisa.gov/news-events/alerts/2017/01/16/risks-associated-smb-and-open-ports"]),
             ),
             3389 => findings.push(
@@ -394,6 +398,7 @@ pub async fn audit_ports(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(format!("Port 3389/TCP open. Host: {}", clean_host))
+                .with_repro_command(port_repro)
                 .with_refs(&["https://www.cisa.gov/news-events/analysis-reports/ar19-133a"]),
             ),
             5900..=5905 => findings.push(
@@ -408,6 +413,7 @@ pub async fn audit_ports(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(format!("Port {}/TCP open ({})", op.port, op.service))
+                .with_repro_command(port_repro)
                 .with_refs(&["https://owasp.org/"]),
             ),
             3306 | 5432 | 1433 | 1521 | 6379 | 27017 | 9200 | 11211 => findings.push(
@@ -428,6 +434,7 @@ pub async fn audit_ports(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(format!("Port {}/TCP open. Service: {}. Banner: {}", op.port, op.service, op.banner.as_deref().unwrap_or("N/A")))
+                .with_repro_command(port_repro)
                 .with_refs(&["https://owasp.org/www-project-top-ten/2017/A6_2017-Security_Misconfiguration"]),
             ),
             2375 | 2376 => findings.push(
@@ -442,6 +449,7 @@ pub async fn audit_ports(
                     "A05:2021-Security Misconfiguration",
                 )
                 .with_evidence(format!("Port {}/TCP open. Service: Docker", op.port))
+                .with_repro_command(port_repro)
                 .with_refs(&["https://docs.docker.com/engine/security/protect-access/"]),
             ),
             _ => {}

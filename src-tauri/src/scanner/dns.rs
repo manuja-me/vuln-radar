@@ -284,7 +284,8 @@ pub async fn audit_dns_and_email_security(
                     "Change '+all' to '~all' (SoftFail) or '-all' (HardFail) in your DNS TXT record.",
                     &["https://www.rfc-editor.org/rfc/rfc7208"],
                 )
-                .with_evidence(spf.clone()),
+                .with_evidence(spf.clone())
+                .with_repro_command(format!("dig +short TXT {}", clean_domain)),
             );
         } else if spf_lower.contains("?all") {
             findings.push(
@@ -297,25 +298,29 @@ pub async fn audit_dns_and_email_security(
                     "Update SPF directive from '?all' to '-all' (HardFail) or '~all' (SoftFail).",
                     &["https://www.rfc-editor.org/rfc/rfc7208"],
                 )
-                .with_evidence(spf.clone()),
+                .with_evidence(spf.clone())
+                .with_repro_command(format!("dig +short TXT {}", clean_domain)),
             );
             report.spf_valid = true;
         } else {
             report.spf_valid = true;
         }
     } else {
-        findings.push(dns_finding(
-            "dns-missing-spf",
-            "Missing SPF (Sender Policy Framework) Record",
-            Severity::High,
-            "No SPF TXT record was detected on this domain. SPF allows domain owners to publish a list of authorized IP addresses or subnets permitted to send emails.",
-            "Threat actors can easily forge email senders using your domain name to conduct phishing and identity impersonation.",
-            "Add a DNS TXT record for your domain with a valid SPF policy, e.g., 'v=spf1 include:_spf.google.com ~all'.",
-            &[
-                "https://www.rfc-editor.org/rfc/rfc7208",
-                "https://owasp.org/www-community/attacks/Spamming",
-            ],
-        ));
+        findings.push(
+            dns_finding(
+                "dns-missing-spf",
+                "Missing SPF (Sender Policy Framework) Record",
+                Severity::High,
+                "No SPF TXT record was detected on this domain. SPF allows domain owners to publish a list of authorized IP addresses or subnets permitted to send emails.",
+                "Threat actors can easily forge email senders using your domain name to conduct phishing and identity impersonation.",
+                "Add a DNS TXT record for your domain with a valid SPF policy, e.g., 'v=spf1 include:_spf.google.com ~all'.",
+                &[
+                    "https://www.rfc-editor.org/rfc/rfc7208",
+                    "https://owasp.org/www-community/attacks/Spamming",
+                ],
+            )
+            .with_repro_command(format!("dig +short TXT {}", clean_domain)),
+        );
     }
 
     let dmarc_record = dmarc_txts
@@ -348,22 +353,26 @@ pub async fn audit_dns_and_email_security(
                     "Graduate your DMARC policy from 'p=none' to 'p=quarantine' and ultimately 'p=reject'.",
                     &["https://www.rfc-editor.org/rfc/rfc7489"],
                 )
-                .with_evidence(dmarc.clone()),
+                .with_evidence(dmarc.clone())
+                .with_repro_command(format!("dig +short TXT {}", dmarc_query_name)),
             );
             report.dmarc_valid = true;
         } else {
             report.dmarc_valid = true;
         }
     } else {
-        findings.push(dns_finding(
-            "dns-missing-dmarc",
-            "Missing DMARC Record",
-            Severity::High,
-            "No DMARC TXT record was found at _dmarc.<domain>. DMARC validates SPF and DKIM alignment to prevent email address spoofing.",
-            "Without DMARC enforcement, email providers have no authoritative instructions to reject or quarantine fraudulent emails impersonating this domain.",
-            "Create a DNS TXT record at '_dmarc.<domain>' with a policy such as 'v=DMARC1; p=reject; rua=mailto:dmarc-reports@example.com;'.",
-            &["https://dmarc.org/", "https://www.rfc-editor.org/rfc/rfc7489"],
-        ));
+        findings.push(
+            dns_finding(
+                "dns-missing-dmarc",
+                "Missing DMARC Record",
+                Severity::High,
+                "No DMARC TXT record was found at _dmarc.<domain>. DMARC validates SPF and DKIM alignment to prevent email address spoofing.",
+                "Without DMARC enforcement, email providers have no authoritative instructions to reject or quarantine fraudulent emails impersonating this domain.",
+                "Create a DNS TXT record at '_dmarc.<domain>' with a policy such as 'v=DMARC1; p=reject; rua=mailto:dmarc-reports@example.com;'.",
+                &["https://dmarc.org/", "https://www.rfc-editor.org/rfc/rfc7489"],
+            )
+            .with_repro_command(format!("dig +short TXT {}", dmarc_query_name)),
+        );
     }
 
     (report, findings)

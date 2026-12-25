@@ -17,7 +17,17 @@ pub async fn audit_rce_risks(
     audit_url_parameters(parsed_url, &mut findings);
 
     // 2. Server Banner & Technology Version Known RCE CVE Checks
+    let before_version_len = findings.len();
     audit_version_cves(headers, technologies, &mut findings);
+    let header_repro = format!(
+        "curl -I -s -k {}",
+        crate::scanner::shell_quote(parsed_url.as_str())
+    );
+    for finding in &mut findings[before_version_len..] {
+        if finding.repro_command.is_none() {
+            finding.repro_command = Some(header_repro.clone());
+        }
+    }
 
     // 3. High-Risk Management & Debug Endpoint Probes
     let endpoint_findings = probe_dangerous_rce_endpoints(client, parsed_url).await;
@@ -89,6 +99,10 @@ pub fn audit_url_parameters(parsed_url: &Url, findings: &mut Vec<Finding>) {
                 "A03:2021-Injection",
             )
             .with_evidence(format!("Identified command-oriented parameter(s): {}", matched_command_params.join(", ")))
+            .with_repro_command(format!(
+                "curl -i -s -k {}",
+                crate::scanner::shell_quote(parsed_url.as_str())
+            ))
             .with_refs(&[
                 "https://owasp.org/www-community/attacks/Command_Injection",
                 "https://cwe.mitre.org/data/definitions/78.html",
@@ -112,6 +126,10 @@ pub fn audit_url_parameters(parsed_url: &Url, findings: &mut Vec<Finding>) {
                 "A03:2021-Injection",
             )
             .with_evidence(format!("Identified file/template parameter(s): {}", matched_template_params.join(", ")))
+            .with_repro_command(format!(
+                "curl -i -s -k {}",
+                crate::scanner::shell_quote(parsed_url.as_str())
+            ))
             .with_refs(&[
                 "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/18-Testing_for_Server-Side_Template_Injection",
                 "https://cwe.mitre.org/data/definitions/94.html",
@@ -158,6 +176,7 @@ pub fn audit_version_cves(
             )
             .with_evidence(format!("Server header: {}", server_banner))
             .with_cve("CVE-2021-41773")
+            .with_cvss(7.5)
             .with_refs(&[
                 "https://nvd.nist.gov/vuln/detail/CVE-2021-41773",
                 "https://httpd.apache.org/security/vulnerabilities_24.html",
@@ -180,6 +199,7 @@ pub fn audit_version_cves(
             )
             .with_evidence(format!("X-Powered-By / Server: {} | {}", powered_by, server_banner))
             .with_cve("CVE-2021-23337")
+            .with_cvss(9.8)
             .with_refs(&[
                 "https://github.com/php/php-src/commit/c730a7388901dae070f4e23d6d972b8324a4bb70",
                 "https://news-web.php.net/php.internals/113838",
@@ -209,6 +229,7 @@ pub fn audit_version_cves(
             )
             .with_evidence(format!("X-Powered-By: {}", powered_by))
             .with_cve("CVE-2024-4577")
+            .with_cvss(9.8)
             .with_refs(&[
                 "https://nvd.nist.gov/vuln/detail/CVE-2024-4577",
                 "https://www.php.net/supported-versions.php",
@@ -234,6 +255,7 @@ pub fn audit_version_cves(
             )
             .with_evidence(format!("X-Jenkins: {}", jenkins_ver))
             .with_cve("CVE-2024-23897")
+            .with_cvss(9.8)
             .with_refs(&[
                 "https://www.jenkins.io/security/advisory/2024-01-24/",
                 "https://nvd.nist.gov/vuln/detail/CVE-2024-23897",
@@ -256,6 +278,7 @@ pub fn audit_version_cves(
             )
             .with_evidence(format!("Server header: {}", server_banner))
             .with_cve("CVE-2019-15107")
+            .with_cvss(9.8)
             .with_refs(&[
                 "https://nvd.nist.gov/vuln/detail/CVE-2019-15107",
                 "https://www.webmin.com/security.html",
@@ -286,6 +309,7 @@ pub fn audit_version_cves(
                 "Detected Spring runtime signature in response"
             })
             .with_cve("CVE-2022-22965")
+            .with_cvss(9.8)
             .with_refs(&[
                 "https://spring.io/blog/2022/03/31/spring-framework-rce-early-announcement",
                 "https://tanzu.vmware.com/security/cve-2022-22965",
@@ -398,13 +422,26 @@ pub async fn probe_dangerous_rce_endpoints(client: &Client, base_url: &Url) -> V
                                     "Accessible endpoint: {} (Status: {}, Content-Type: {})",
                                     probe_url, status_code, content_type
                                 ))
+                                .with_repro_command(format!(
+                                    "curl -i -s -k {}",
+                                    crate::scanner::shell_quote(probe_url.as_str())
+                                ))
                                 .with_refs(&[
                                     "https://owasp.org/www-project-top-ten/2017/A5_2017-Broken_Access_Control",
                                     "https://cwe.mitre.org/data/definitions/284.html",
                                 ]);
 
                                 if cve_str.starts_with("CVE-") {
-                                    finding = finding.with_cve(cve_str.split(' ').next().unwrap_or(cve_str));
+                                    let cve_id = cve_str.split(' ').next().unwrap_or(cve_str);
+                                    finding = finding.with_cve(cve_id);
+                                    let cvss = match cve_id {
+                                        "CVE-2022-22947" => Some(10.0),
+                                        "CVE-2019-17558" => Some(8.8),
+                                        _ => None,
+                                    };
+                                    if let Some(score) = cvss {
+                                        finding = finding.with_cvss(score);
+                                    }
                                 }
 
                                 return Some(finding);

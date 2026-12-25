@@ -9,13 +9,85 @@ pub mod ports;
 pub mod rce;
 pub mod subdomains;
 
-use crate::models::{Finding, ScanOptions, ScanReport, Severity};
+use crate::models::{
+    grade_for_score, Finding, ScanOptions, ScanReport, Severity, SeverityDeductions,
+};
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::Client;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 use url::Url;
+
+pub(crate) fn shell_quote(value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`");
+    format!("\"{}\"", escaped)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoreMetrics {
+    pub security_score: u32,
+    pub security_grade: String,
+    pub severity_deductions: SeverityDeductions,
+    pub critical_count: usize,
+    pub high_count: usize,
+    pub medium_count: usize,
+    pub low_count: usize,
+    pub info_count: usize,
+}
+
+pub fn calculate_score_metrics(findings: &[Finding]) -> ScoreMetrics {
+    let mut critical_count = 0usize;
+    let mut high_count = 0usize;
+    let mut medium_count = 0usize;
+    let mut low_count = 0usize;
+    let mut info_count = 0usize;
+    let mut deductions = SeverityDeductions::default();
+
+    for finding in findings {
+        let weight = finding.severity.deduction();
+        match finding.severity {
+            Severity::Critical => {
+                critical_count += 1;
+                deductions.critical = deductions.critical.saturating_add(weight);
+            }
+            Severity::High => {
+                high_count += 1;
+                deductions.high = deductions.high.saturating_add(weight);
+            }
+            Severity::Medium => {
+                medium_count += 1;
+                deductions.medium = deductions.medium.saturating_add(weight);
+            }
+            Severity::Low => {
+                low_count += 1;
+                deductions.low = deductions.low.saturating_add(weight);
+            }
+            Severity::Info => {
+                info_count += 1;
+                deductions.info = deductions.info.saturating_add(weight);
+            }
+        }
+    }
+
+    let security_score = 100u32.saturating_sub(deductions.total());
+    let security_grade = grade_for_score(security_score).to_string();
+
+    ScoreMetrics {
+        security_score,
+        security_grade,
+        severity_deductions: deductions,
+        critical_count,
+        high_count,
+        medium_count,
+        low_count,
+        info_count,
+    }
+}
 
 fn is_local_or_private(host: &str) -> bool {
     let h = host.to_lowercase();
@@ -233,12 +305,16 @@ pub async fn run_scan(
         }
     }
 
+    let target_url_str = parsed_url.to_string();
+
     // Security Headers Analysis
-    let header_findings = headers::analyze_headers(&resp_headers, is_https);
+    let mut header_findings = headers::analyze_headers(&resp_headers, is_https);
+    headers::attach_repro_commands(&mut header_findings, &target_url_str);
     all_findings.extend(header_findings);
 
     // Cookies Analysis
-    let cookie_findings = cookies::analyze_cookies(&resp_headers, is_https);
+    let mut cookie_findings = cookies::analyze_cookies(&resp_headers, is_https);
+    cookies::attach_repro_commands(&mut cookie_findings, &target_url_str);
     all_findings.extend(cookie_findings);
 
     // Shared single-pass HTML DOM parsing in dedicated scope so scraper::Html (!Send)
@@ -247,11 +323,13 @@ pub async fn run_scan(
         let document = scraper::Html::parse_document(&html_body);
 
         // Dependencies & Known CVEs
-        let dep_findings = dependencies::analyze_dependencies(&document, &mut detected_tech);
+        let mut dep_findings = dependencies::analyze_dependencies(&document, &mut detected_tech);
+        dependencies::attach_repro_commands(&mut dep_findings, &target_url_str);
         all_findings.extend(dep_findings);
 
         // Leaks, Insecure Forms, Secrets
-        let leak_findings = leaks::analyze_leaks(&document, &html_body, is_https);
+        let mut leak_findings = leaks::analyze_leaks(&document, &html_body, is_https);
+        leaks::attach_repro_commands(&mut leak_findings, &target_url_str);
         all_findings.extend(leak_findings);
     }
 
@@ -321,42 +399,26 @@ pub async fn run_scan(
     all_findings.extend(rce_findings);
 
     // 6. Calculate Metrics & Security Score
-    let mut critical_count = 0;
-    let mut high_count = 0;
-    let mut medium_count = 0;
-    let mut low_count = 0;
-    let mut info_count = 0;
-    let mut score_deductions = 0u32;
-
-    for finding in &all_findings {
-        score_deductions += finding.severity.deduction();
-        match finding.severity {
-            Severity::Critical => critical_count += 1,
-            Severity::High => high_count += 1,
-            Severity::Medium => medium_count += 1,
-            Severity::Low => low_count += 1,
-            Severity::Info => info_count += 1,
-        }
-    }
-
-    let security_score = 100u32.saturating_sub(score_deductions);
+    let metrics = calculate_score_metrics(&all_findings);
     let total_findings = all_findings.len();
     let scan_id = format!("scan_{}", Utc::now().timestamp_millis());
     let port_report_opt = port_scan_enabled.then_some(port_report);
 
     Ok(ScanReport {
         id: scan_id,
-        target_url: parsed_url.to_string(),
+        target_url: target_url_str,
         scanned_at: Utc::now().to_rfc3339(),
         status_code,
         response_time_ms: duration_ms,
-        security_score,
+        security_score: metrics.security_score,
+        security_grade: metrics.security_grade,
+        severity_deductions: Some(metrics.severity_deductions),
         total_findings,
-        critical_count,
-        high_count,
-        medium_count,
-        low_count,
-        info_count,
+        critical_count: metrics.critical_count,
+        high_count: metrics.high_count,
+        medium_count: metrics.medium_count,
+        low_count: metrics.low_count,
+        info_count: metrics.info_count,
         findings: all_findings,
         server_info,
         technologies_detected: detected_tech,
@@ -437,5 +499,166 @@ mod tests {
         let ids: Vec<String> = findings.into_iter().map(|f| f.id).collect();
         assert!(ids.contains(&"rce-cve-2021-41773-apache".to_string()));
         assert!(ids.contains(&"rce-php-8-1-0-dev-backdoor".to_string()));
+    }
+
+    #[test]
+    fn test_calculate_score_metrics_and_deductions() {
+        use crate::models::Category;
+
+        let findings = vec![
+            Finding::new(
+                "c1",
+                "Crit",
+                Severity::Critical,
+                Category::RceRisk,
+                "",
+                "",
+                "",
+                "A03",
+            ),
+            Finding::new(
+                "h1",
+                "High 1",
+                Severity::High,
+                Category::SecurityHeaders,
+                "",
+                "",
+                "",
+                "A05",
+            ),
+            Finding::new(
+                "h2",
+                "High 2",
+                Severity::High,
+                Category::CookieSecurity,
+                "",
+                "",
+                "",
+                "A05",
+            ),
+            Finding::new(
+                "m1",
+                "Med",
+                Severity::Medium,
+                Category::TlsSsl,
+                "",
+                "",
+                "",
+                "A02",
+            ),
+            Finding::new(
+                "l1",
+                "Low",
+                Severity::Low,
+                Category::InformationDisclosure,
+                "",
+                "",
+                "",
+                "A05",
+            ),
+            Finding::new(
+                "i1",
+                "Info",
+                Severity::Info,
+                Category::EndpointExposure,
+                "",
+                "",
+                "",
+                "A05",
+            ),
+        ];
+
+        let metrics = calculate_score_metrics(&findings);
+        assert_eq!(metrics.critical_count, 1);
+        assert_eq!(metrics.high_count, 2);
+        assert_eq!(metrics.medium_count, 1);
+        assert_eq!(metrics.low_count, 1);
+        assert_eq!(metrics.info_count, 1);
+        assert_eq!(
+            metrics.severity_deductions,
+            SeverityDeductions {
+                critical: 25,
+                high: 30,
+                medium: 8,
+                low: 3,
+                info: 1,
+            }
+        );
+        // 100 - (25 + 30 + 8 + 3 + 1) = 33 -> Grade F
+        assert_eq!(metrics.security_score, 33);
+        assert_eq!(metrics.security_grade, "F");
+    }
+
+    #[test]
+    fn test_calculate_score_metrics_grade_b_plus_range() {
+        use crate::models::Category;
+
+        // 1 Medium (8) + 1 Low (3) + 1 Info (1) = 12 deductions => score 88 => B+
+        let findings = vec![
+            Finding::new(
+                "m1",
+                "Med",
+                Severity::Medium,
+                Category::SecurityHeaders,
+                "",
+                "",
+                "",
+                "A05",
+            ),
+            Finding::new(
+                "l1",
+                "Low",
+                Severity::Low,
+                Category::SecurityHeaders,
+                "",
+                "",
+                "",
+                "A05",
+            ),
+            Finding::new(
+                "i1",
+                "Info",
+                Severity::Info,
+                Category::SecurityHeaders,
+                "",
+                "",
+                "",
+                "A05",
+            ),
+        ];
+        let metrics = calculate_score_metrics(&findings);
+        assert_eq!(metrics.security_score, 88);
+        assert_eq!(metrics.security_grade, "B+");
+    }
+
+    #[test]
+    fn test_repro_commands_and_cvss_metadata() {
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert(
+            "access-control-allow-origin",
+            HeaderValue::from_static("null"),
+        );
+        let mut header_findings = headers::analyze_headers(&hdrs, true);
+        headers::attach_repro_commands(&mut header_findings, "https://example.com/");
+        let cors = header_findings
+            .iter()
+            .find(|f| f.id == "cors-null-origin-allowed")
+            .expect("missing cors finding");
+        assert_eq!(
+            cors.repro_command.as_deref(),
+            Some(r#"curl -I -s -k -H "Origin: null" "https://example.com/""#)
+        );
+        assert_eq!(cors.cvss_score, None);
+
+        let html = r#"<html><head><script src="https://code.jquery.com/jquery-1.12.4.min.js"></script></head></html>"#;
+        let doc = scraper::Html::parse_document(html);
+        let mut tech = Vec::new();
+        let mut dep_findings = dependencies::analyze_dependencies(&doc, &mut tech);
+        dependencies::attach_repro_commands(&mut dep_findings, "https://example.com/");
+        assert!(dep_findings[0].cvss_score.is_some());
+        assert_eq!(
+            dep_findings[0].repro_command.as_deref(),
+            Some(r#"curl -s -k -L "https://example.com/""#)
+        );
     }
 }

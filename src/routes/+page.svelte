@@ -499,7 +499,9 @@
             if (url) targetUrl = url;
             handleScan(url);
           }}
-          onOpenExecutiveReport={() => (isExecutiveReportOpen = true)}
+          onOpenExecutiveReport={() => {
+            if (report) isExecutiveReportOpen = true;
+          }}
           onOpenExport={openExportModal}
           onOpenSettings={() => {
             settingsTab = "params";
