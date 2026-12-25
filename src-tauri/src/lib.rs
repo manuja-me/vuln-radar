@@ -1,6 +1,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod db;
+pub mod diff;
 pub mod models;
 pub mod scanner;
 pub mod server;
@@ -9,8 +10,8 @@ pub mod wordlists;
 use chrono::{Duration as ChronoDuration, Utc};
 use db::Database;
 use models::{
-    BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanOptions, ScanReport,
-    ScanSummary, WordlistRecord,
+    BatchScanItem, DynamicWordlistParams, MonitorTarget, PathProbeResult, ScanDiffReport,
+    ScanOptions, ScanReport, ScanSummary, WordlistRecord,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -194,6 +195,57 @@ fn delete_scan(state: State<'_, AppState>, id: String) -> Result<(), String> {
 #[tauri::command]
 fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     state.db.clear_all().map_err(|e| e.to_string())
+}
+
+fn compare_scans_in_db(
+    db: &Database,
+    baseline_id: &str,
+    target_id: &str,
+) -> Result<ScanDiffReport, String> {
+    if baseline_id.trim().is_empty() || target_id.trim().is_empty() {
+        return Err("Both baseline and target scan IDs are required.".to_string());
+    }
+    if baseline_id == target_id {
+        return Err(
+            "Cannot compare a scan against itself. Select two different snapshots.".to_string(),
+        );
+    }
+
+    let baseline = db
+        .get_scan_report(baseline_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "Baseline scan '{}' was not found. It may have been deleted.",
+                baseline_id
+            )
+        })?;
+
+    let target = db
+        .get_scan_report(target_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!(
+                "Target scan '{}' was not found. It may have been deleted.",
+                target_id
+            )
+        })?;
+
+    Ok(diff::compare_reports(&baseline, &target))
+}
+
+#[tauri::command]
+fn compare_scans(
+    state: State<'_, AppState>,
+    baseline_id: String,
+    target_id: String,
+) -> Result<ScanDiffReport, String> {
+    compare_scans_in_db(&state.db, &baseline_id, &target_id)
+}
+
+#[tauri::command]
+fn export_diff_markdown(diff_report: ScanDiffReport) -> String {
+    diff::render_diff_markdown(&diff_report)
 }
 
 #[tauri::command]
@@ -610,6 +662,11 @@ pub fn run() {
                         for target in due_targets {
                             match scanner::run_scan(&target.target_url, None).await {
                                 Ok(report) => {
+                                    let previous_scan = bg_db
+                                        .get_latest_scan_for_target(&target.target_url)
+                                        .ok()
+                                        .flatten();
+
                                     let _ = bg_db.save_scan(&report);
                                     let next_scan = Utc::now()
                                         + ChronoDuration::hours(target.interval_hours as i64);
@@ -620,18 +677,13 @@ pub fn run() {
                                         report.security_score,
                                     );
 
-                                    // If previous score was known and score decreased or critical issues found, emit alert
-                                    let previous_score =
-                                        target.last_score.unwrap_or(report.security_score);
-                                    if report.security_score < previous_score
-                                        || report.critical_count > 0
-                                    {
-                                        let alert_payload = serde_json::json!({
-                                            "target_url": target.target_url,
-                                            "new_score": report.security_score,
-                                            "previous_score": previous_score,
-                                            "critical_count": report.critical_count,
-                                        });
+                                    // If previous score was known and score decreased or critical issues found, emit enriched alert
+                                    if let Some(alert_payload) = diff::build_watchdog_alert_payload(
+                                        &target.target_url,
+                                        target.last_score,
+                                        previous_scan.as_ref(),
+                                        &report,
+                                    ) {
                                         let _ = app_handle.emit("monitor_alert", &alert_payload);
                                         let _ = app_handle.emit("watchdog_alert", &alert_payload);
                                         let _ = app_handle.emit("watchdog-alert", &alert_payload);
@@ -731,6 +783,8 @@ pub fn run() {
             get_scan_report,
             delete_scan,
             clear_history,
+            compare_scans,
+            export_diff_markdown,
             get_monitors,
             add_monitor,
             delete_monitor,
@@ -751,4 +805,91 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Category, Finding, Severity};
+
+    fn make_test_report(id: &str, score: u32, findings: Vec<Finding>) -> ScanReport {
+        ScanReport {
+            id: id.to_string(),
+            target_url: "https://example.com".to_string(),
+            scanned_at: "2026-12-01T00:00:00Z".to_string(),
+            status_code: 200,
+            response_time_ms: 80,
+            security_score: score,
+            total_findings: findings.len(),
+            critical_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Critical)
+                .count(),
+            high_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::High)
+                .count(),
+            medium_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Medium)
+                .count(),
+            low_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Low)
+                .count(),
+            info_count: findings
+                .iter()
+                .filter(|f| f.severity == Severity::Info)
+                .count(),
+            findings,
+            server_info: None,
+            technologies_detected: vec![],
+            response_headers: vec![],
+            subdomains: vec![],
+            dns_security: None,
+            endpoint_report: None,
+            port_report: None,
+        }
+    }
+
+    #[test]
+    fn test_compare_scans_in_db_guards_and_success() {
+        let mut db_path = std::env::temp_dir();
+        db_path.push(format!(
+            "vuln_radar_compare_test_{}.db",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let db = Database::new(db_path.clone()).unwrap();
+
+        let f1 = Finding::new(
+            "hdr-1",
+            "Missing CSP",
+            Severity::High,
+            Category::SecurityHeaders,
+            "Desc",
+            "Impact",
+            "Fix",
+            "A05",
+        );
+        db.save_scan(&make_test_report("scan_a", 75, vec![f1]))
+            .unwrap();
+        db.save_scan(&make_test_report("scan_b", 100, vec![]))
+            .unwrap();
+
+        // Self-comparison rejected
+        let self_err = compare_scans_in_db(&db, "scan_a", "scan_a").unwrap_err();
+        assert!(self_err.contains("Cannot compare a scan against itself"));
+
+        // Missing snapshot rejected
+        let missing_err = compare_scans_in_db(&db, "scan_missing", "scan_b").unwrap_err();
+        assert!(missing_err.contains("Baseline scan 'scan_missing' was not found"));
+
+        // Valid comparison succeeds
+        let diff = compare_scans_in_db(&db, "scan_a", "scan_b").unwrap();
+        assert_eq!(diff.score_delta, 25);
+        assert_eq!(diff.resolved_findings.len(), 1);
+        assert_eq!(diff.added_findings.len(), 0);
+
+        let _ = std::fs::remove_file(db_path);
+    }
 }
