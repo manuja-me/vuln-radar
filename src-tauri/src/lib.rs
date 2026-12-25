@@ -21,22 +21,33 @@ pub struct AppState {
     pub server_port: u16,
 }
 
+enum ProbeOutcome {
+    Result(PathProbeResult),
+    TlsError(String),
+    OtherError,
+}
+
 #[tauri::command]
 async fn analyze_paths(
     target_url: String,
     paths: Vec<String>,
     timeout_seconds: Option<u64>,
     concurrency: Option<usize>,
+    allow_insecure_tls: Option<bool>,
 ) -> Result<Vec<PathProbeResult>, String> {
     let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
+    let insecure_tls = allow_insecure_tls.unwrap_or(false);
 
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::limited(3))
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .redirect(reqwest::redirect::Policy::limited(3));
+
+    if insecure_tls {
+        client_builder = client_builder.danger_accept_invalid_certs(true);
+    }
+
+    let client = client_builder.build().map_err(|e| e.to_string())?;
 
     let trimmed = target_url.trim();
     if trimmed.is_empty() {
@@ -71,6 +82,7 @@ async fn analyze_paths(
         let combined_path = format!("{}/{}", base_prefix, clean_path.trim_start_matches('/'));
         target_probe_url.set_path(&combined_path);
 
+        let base_url_str = base_url.to_string();
         tasks.push(tokio::spawn(async move {
             let _permit = sem.acquire().await.ok();
             let start = std::time::Instant::now();
@@ -97,7 +109,7 @@ async fn analyze_paths(
                         None
                     };
 
-                    Some(PathProbeResult {
+                    ProbeOutcome::Result(PathProbeResult {
                         path: clean_path,
                         status,
                         content_length: content_len,
@@ -108,19 +120,40 @@ async fn analyze_paths(
                         body,
                     })
                 }
-                Err(_) => None,
+                Err(err) => {
+                    if scanner::is_tls_certificate_error(&err) {
+                        ProbeOutcome::TlsError(scanner::format_tls_error_guidance(
+                            &base_url_str,
+                            &err,
+                        ))
+                    } else {
+                        ProbeOutcome::OtherError
+                    }
+                }
             }
         }));
     }
 
     let mut results = Vec::new();
+    let mut first_tls_error: Option<String> = None;
     for t in tasks {
-        if let Ok(Some(item)) = t.await {
-            results.push(item);
+        if let Ok(outcome) = t.await {
+            match outcome {
+                ProbeOutcome::Result(item) => results.push(item),
+                ProbeOutcome::TlsError(msg) => {
+                    if first_tls_error.is_none() {
+                        first_tls_error = Some(msg);
+                    }
+                }
+                ProbeOutcome::OtherError => {}
+            }
         }
     }
 
-    Ok(results)
+    match (results.is_empty(), first_tls_error) {
+        (true, Some(tls_err)) => Err(tls_err),
+        _ => Ok(results),
+    }
 }
 
 #[tauri::command]
@@ -608,7 +641,11 @@ pub fn run() {
 
                     if let Ok(due_targets) = bg_db.get_due_monitors(&now_iso) {
                         for target in due_targets {
-                            match scanner::run_scan(&target.target_url, None).await {
+                            let monitor_opts = ScanOptions {
+                                allow_insecure_tls: Some(false),
+                                ..Default::default()
+                            };
+                            match scanner::run_scan(&target.target_url, Some(monitor_opts)).await {
                                 Ok(report) => {
                                     let _ = bg_db.save_scan(&report);
                                     let next_scan = Utc::now()

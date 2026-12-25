@@ -32,6 +32,7 @@
     enable_port_scan: true,
     port_scan_profile: "top20",
     port_timeout_ms: 600,
+    allow_insecure_tls: false,
   });
 
   // Active Workspace Navigation View
@@ -469,7 +470,7 @@
             <div class="space-y-1.5 flex-1">
               <h3 class="text-sm font-bold uppercase tracking-wider">Audit Execution Failed</h3>
               <p
-                class="text-xs text-on-surface-variant bg-surface-container-lowest p-3 rounded border border-error/20 break-all leading-relaxed"
+                class="text-xs text-on-surface-variant bg-surface-container-lowest p-3 rounded border border-error/20 break-words whitespace-pre-line leading-relaxed"
               >
                 {scanError}
               </p>
@@ -478,6 +479,19 @@
           <div
             class="flex items-center justify-end gap-2 pt-2 border-t border-surface-container-high"
           >
+            {#if scanError.toLowerCase().includes("tls certificate")}
+              <button
+                type="button"
+                onclick={() => {
+                  scanError = null;
+                  settingsTab = "params";
+                  currentWorkspace = "settings";
+                }}
+                class="px-3.5 py-1.5 bg-surface-container hover:bg-surface-container-highest text-on-surface border border-surface-container-high rounded text-xs font-bold uppercase transition-colors cursor-pointer"
+              >
+                Open TLS Settings (⌘O)
+              </button>
+            {/if}
             <button
               type="button"
               onclick={() => handleScan()}

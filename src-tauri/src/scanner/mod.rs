@@ -39,6 +39,81 @@ fn is_local_or_private(host: &str) -> bool {
         .is_some_and(|b| (16..=31).contains(&b))
 }
 
+fn is_tls_error_message(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    lower.contains("certificate")
+        || lower.contains("self-signed")
+        || lower.contains("self signed")
+        || lower.contains("unknown issuer")
+        || lower.contains("untrusted")
+        || lower.contains("verify failed")
+        || lower.contains("x509")
+        || lower.contains("tls")
+        || lower.contains("ssl")
+        || lower.contains("not valid for")
+        || lower.contains("invalid peer certificate")
+}
+
+pub(crate) fn is_tls_certificate_error(err: &reqwest::Error) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
+    while let Some(src) = current {
+        if is_tls_error_message(&src.to_string()) {
+            return true;
+        }
+        current = src.source();
+    }
+    false
+}
+
+pub(crate) fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut current = err.source();
+    while let Some(src) = current {
+        let s = src.to_string();
+        if !parts.iter().any(|existing| existing == &s) {
+            parts.push(s);
+        }
+        current = src.source();
+    }
+    parts.join(": ")
+}
+
+pub(crate) fn format_tls_error_guidance(target: &str, err: &reqwest::Error) -> String {
+    format!(
+        "TLS certificate verification failed for {}: {}\n\nTip: The target's TLS certificate could not be verified (it may be self-signed, expired, or issued for a different hostname). Only if you explicitly trust this target (such as a local or internal staging service), enable \"Allow Insecure TLS\" in Scan Options to bypass certificate checks for this target.",
+        target,
+        format_error_chain(err)
+    )
+}
+
+fn build_target_client(
+    timeout_secs: u64,
+    user_agent: &str,
+    custom_headers: HeaderMap,
+    allow_insecure_tls: bool,
+) -> Result<Client, String> {
+    let mut builder = Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .user_agent(user_agent)
+        .default_headers(custom_headers)
+        .redirect(reqwest::redirect::Policy::limited(5));
+
+    if allow_insecure_tls {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+
+    builder
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {}", e))
+}
+
+fn build_recon_client(timeout_secs: u64) -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| format!("Failed to initialize third-party recon HTTP client: {}", e))
+}
+
 pub async fn run_scan(
     target_url: &str,
     options: Option<ScanOptions>,
@@ -77,8 +152,10 @@ pub async fn run_scan(
     let mut is_https = scheme == "https";
     let domain = parsed_url.host_str().unwrap_or_default().to_string();
 
-    // 2. Build HTTP client with custom options & support self-signed backend certs
+    // 2. Build target HTTP client (strict TLS by default, explicit opt-in for self-signed targets)
+    //    and a separate strict third-party recon HTTP client without custom headers.
     let timeout_secs = opts.timeout_seconds.unwrap_or(15).clamp(2, 120);
+    let allow_insecure_tls = opts.allow_insecure_tls.unwrap_or(false);
     let user_agent_str = opts.user_agent.unwrap_or_else(|| {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 VulnRadar/1.0".to_string()
     });
@@ -92,21 +169,23 @@ pub async fn run_scan(
         }
     }
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .user_agent(user_agent_str)
-        .default_headers(custom_header_map)
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .danger_accept_invalid_certs(true) // Allows auditing backend microservices and self-signed dev/staging servers
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
+    let target_client = build_target_client(
+        timeout_secs,
+        &user_agent_str,
+        custom_header_map,
+        allow_insecure_tls,
+    )?;
+    let recon_client = build_recon_client(timeout_secs)?;
 
     let mut start_time = Instant::now();
-    let response_result = client.get(parsed_url.as_str()).send().await;
+    let response_result = target_client.get(parsed_url.as_str()).send().await;
 
     let mut response = match response_result {
         Ok(resp) => resp,
         Err(err) => {
+            if is_tls_certificate_error(&err) {
+                return Err(format_tls_error_guidance(&candidate_url, &err));
+            }
             // If the connection failed on https:// and user did not explicitly force https://,
             // retry on http:// (essential for backend servers, local APIs, and microservices)
             if !had_explicit_scheme && candidate_url.starts_with("https://") {
@@ -117,12 +196,16 @@ pub async fn run_scan(
                     is_https = scheme == "https";
                     start_time = Instant::now();
 
-                    client.get(parsed_url.as_str()).send().await.map_err(|e| {
-                        format!(
-                            "Failed to connect to target {}: {}\n\nTip: For local backend services or REST APIs, ensure the server process is running, listening, and that the port is accessible.",
-                            candidate_url, e
-                        )
-                    })?
+                    target_client
+                        .get(parsed_url.as_str())
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            format!(
+                                "Failed to connect to target {}: {}\n\nTip: For local backend services or REST APIs, ensure the server process is running, listening, and that the port is accessible.",
+                                candidate_url, e
+                            )
+                        })?
                 } else {
                     return Err(format!(
                         "Failed to connect to target {}: {}",
@@ -260,7 +343,7 @@ pub async fn run_scan(
 
     let subdomains_fut = async {
         if opts.include_subdomains.unwrap_or(true) && !domain.is_empty() && !is_private {
-            subdomains::discover_subdomains(&client, &domain).await
+            subdomains::discover_subdomains(&recon_client, &domain).await
         } else {
             Vec::new()
         }
@@ -268,7 +351,7 @@ pub async fn run_scan(
 
     let dns_fut = async {
         if !domain.is_empty() && !is_private {
-            dns::audit_dns_and_email_security(&client, &domain).await
+            dns::audit_dns_and_email_security(&recon_client, &domain).await
         } else {
             (Default::default(), Vec::new())
         }
@@ -279,7 +362,7 @@ pub async fn run_scan(
         .as_ref()
         .map(|wc| wc.custom_paths.as_slice());
     let endpoints_fut =
-        async { endpoints::audit_endpoints(&client, &parsed_url, custom_paths_slice).await };
+        async { endpoints::audit_endpoints(&target_client, &parsed_url, custom_paths_slice).await };
 
     let port_scan_enabled = opts.enable_port_scan.unwrap_or(true);
     let port_profile = opts
@@ -303,8 +386,9 @@ pub async fn run_scan(
         }
     };
 
-    let rce_fut =
-        async { rce::audit_rce_risks(&client, &parsed_url, &resp_headers, &detected_tech).await };
+    let rce_fut = async {
+        rce::audit_rce_risks(&target_client, &parsed_url, &resp_headers, &detected_tech).await
+    };
 
     // Run async recon concurrently
     let (
@@ -437,5 +521,32 @@ mod tests {
         let ids: Vec<String> = findings.into_iter().map(|f| f.id).collect();
         assert!(ids.contains(&"rce-cve-2021-41773-apache".to_string()));
         assert!(ids.contains(&"rce-php-8-1-0-dev-backdoor".to_string()));
+    }
+
+    #[test]
+    fn test_tls_error_message_detection() {
+        assert!(is_tls_error_message(
+            "certificate verify failed: self-signed certificate"
+        ));
+        assert!(is_tls_error_message(
+            "invalid peer certificate: UnknownIssuer"
+        ));
+        assert!(is_tls_error_message(
+            "The certificate was not valid for name example.com"
+        ));
+        assert!(!is_tls_error_message("connection refused"));
+        assert!(!is_tls_error_message("operation timed out"));
+    }
+
+    #[test]
+    fn test_http_client_builders_succeed() {
+        let strict_target = build_target_client(10, "VulnRadar/1.0", HeaderMap::new(), false);
+        assert!(strict_target.is_ok());
+
+        let insecure_target = build_target_client(10, "VulnRadar/1.0", HeaderMap::new(), true);
+        assert!(insecure_target.is_ok());
+
+        let recon = build_recon_client(10);
+        assert!(recon.is_ok());
     }
 }
