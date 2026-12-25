@@ -337,6 +337,12 @@ export interface PathProbeProgressEvent {
   cancelled: boolean;
 }
 
+export interface PathAnalysisProgressEvent {
+  completed: number;
+  total: number;
+  batch: PathProbeResult[];
+}
+
 export type SwissTheme = "swiss-dark" | "swiss-light";
 
 export interface ThemeState {

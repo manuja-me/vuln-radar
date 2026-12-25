@@ -147,7 +147,6 @@ async fn execute_path_analysis(
     if cancel_token.is_cancelled() {
         return Err(scanner::SCAN_CANCELLED_ERR.to_string());
     }
-
     let timeout = Duration::from_secs(timeout_seconds.unwrap_or(8).clamp(1, 60));
     let concurrency_limit = concurrency.unwrap_or(20).clamp(1, 50);
     let insecure_tls = allow_insecure_tls.unwrap_or(false);
@@ -172,7 +171,7 @@ async fn execute_path_analysis(
     });
 
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency_limit));
-    let mut tasks = Vec::with_capacity(total);
+    let mut set = tokio::task::JoinSet::new();
 
     for clean_path in sanitized_paths {
         if cancel_token.is_cancelled() {
@@ -190,7 +189,7 @@ async fn execute_path_analysis(
         let base_url_str = base_url.to_string();
         let mut probe_target = base_target.clone();
         probe_target.url = target_probe_url;
-        tasks.push(tokio::spawn(async move {
+        set.spawn(async move {
             let _permit = tokio::select! {
                 _ = child_token.cancelled() => return ProbeOutcome::OtherError,
                 permit = sem.acquire() => match permit {
@@ -292,15 +291,15 @@ async fn execute_path_analysis(
                     });
                 }
             }
-
             item
-        }));
+        });
     }
 
     let mut results = Vec::new();
     let mut first_tls_error: Option<String> = None;
-    for t in tasks {
-        if let Ok(outcome) = t.await {
+
+    while let Some(res) = set.join_next().await {
+        if let Ok(outcome) = res {
             match outcome {
                 ProbeOutcome::Result(item) => results.push(item),
                 ProbeOutcome::TlsError(msg) => {
@@ -771,8 +770,8 @@ where
 
     let mut indexed_results = Vec::with_capacity(total_targets);
     while let Some(joined) = join_set.join_next().await {
-        if let Ok(entry) = joined {
-            indexed_results.push(entry);
+        if let Ok((idx, item)) = joined {
+            indexed_results.push((idx, item));
         }
     }
 
@@ -2863,5 +2862,61 @@ mod tests {
 
         let history = temp_db.db.get_history().expect("load saved scans");
         assert_eq!(history.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_execute_batch_scans_emits_incremental_progress_events() {
+        let temp_db = TempDb::new("batch_progress");
+        let urls = vec![
+            "https://slow.example.test".to_string(),
+            "https://fast.example.test".to_string(),
+        ];
+
+        let events_store: Arc<Mutex<Vec<BatchScanProgressEvent>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let events_clone = events_store.clone();
+        let on_progress: Arc<dyn Fn(BatchScanProgressEvent) + Send + Sync> = Arc::new(move |ev| {
+            events_clone.lock().unwrap().push(ev);
+        });
+        let results = execute_batch_scans(
+            Some(temp_db.db.clone()),
+            urls,
+            None,
+            DEFAULT_BATCH_SCAN_CONCURRENCY,
+            CancellationToken::new(),
+            Some(on_progress),
+            |url, _opts, _tok| async move {
+                if url.contains("slow") {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    Ok(mock_report("scan_slow", &url, 90, 0))
+                } else {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Ok(mock_report("scan_fast", &url, 85, 0))
+                }
+            },
+        )
+        .await;
+        let events: Vec<_> = events_store
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|ev| ev.item.status != "scanning")
+            .cloned()
+            .collect();
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].url, "https://slow.example.test");
+        assert_eq!(results[1].url, "https://fast.example.test");
+
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].completed, 1);
+        assert_eq!(events[0].total, 2);
+        assert_eq!(events[0].index, 1);
+        assert_eq!(events[0].item.url, "https://fast.example.test");
+
+        assert_eq!(events[1].completed, 2);
+        assert_eq!(events[1].total, 2);
+        assert_eq!(events[1].index, 0);
+        assert_eq!(events[1].item.url, "https://slow.example.test");
     }
 }

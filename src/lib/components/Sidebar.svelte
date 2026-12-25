@@ -19,20 +19,16 @@
     currentWorkspace = "audit",
     activeMonitorsCount = 0,
     historyCount = 0,
-    currentVersion = "1.4.0",
     hasUpdateAvailable = false,
     updateVersion = "",
-    isScanning = false,
     onSelectWorkspace,
     onCheckUpdates,
   }: {
     currentWorkspace: string;
     activeMonitorsCount?: number;
     historyCount?: number;
-    currentVersion?: string;
     hasUpdateAvailable?: boolean;
     updateVersion?: string;
-    isScanning?: boolean;
     onSelectWorkspace: (ws: string) => void;
     onCheckUpdates?: () => void;
   } = $props();
@@ -78,36 +74,6 @@
   class="w-52 sm:w-56 bg-surface-container border-r border-surface-container-high flex flex-col justify-between shrink-0 select-none overflow-y-auto print:hidden"
 >
   <div class="flex flex-col p-3 gap-1.5">
-    <!-- Brand & Version Header -->
-    <div
-      class="flex items-center justify-between px-2.5 py-2 mb-1 border-b border-surface-container-high/60"
-    >
-      <div class="flex items-center gap-2">
-        <img src="/favicon.png" alt="VulnRadar" class="h-4 w-4 object-contain" />
-        <span class="font-mono text-xs font-black uppercase tracking-wider text-on-surface">
-          VulnRadar
-        </span>
-      </div>
-      {#if onCheckUpdates}
-        <button
-          type="button"
-          onclick={onCheckUpdates}
-          class="font-mono text-[10px] text-outline hover:text-primary transition-colors cursor-pointer px-1 py-0.5 rounded hover:bg-surface-container-high flex items-center gap-1"
-          title="Check for software updates"
-        >
-          <span>v{currentVersion}</span>
-          {#if hasUpdateAvailable}
-            <span
-              class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"
-              title={`Update v${updateVersion} available`}
-            ></span>
-          {/if}
-        </button>
-      {:else}
-        <span class="font-mono text-[10px] text-outline">v{currentVersion}</span>
-      {/if}
-    </div>
-
     <!-- Update Available Notification Banner -->
     {#if hasUpdateAvailable && onCheckUpdates}
       <button
@@ -156,16 +122,13 @@
     {/each}
   </div>
 
-  <!-- Bottom Workspace Status & Theme Switcher -->
+  <!-- Bottom Theme Switcher -->
   <div
     class="p-3 px-3.5 border-t border-surface-container-high text-[11px] font-mono text-outline flex items-center justify-between"
   >
-    <div class="flex items-center gap-1.5">
-      <span
-        class="w-1.5 h-1.5 rounded-full {isScanning ? 'bg-primary animate-ping' : 'bg-tertiary'}"
-      ></span>
-      <span class="text-xs">{isScanning ? "Scanning..." : "Engine Ready"}</span>
-    </div>
+    <span class="text-[10px] uppercase tracking-wider text-outline">
+      {currentTheme === "swiss-dark" ? "Dark Theme" : "Light Theme"}
+    </span>
     <button
       type="button"
       onclick={toggleTheme}

@@ -1,4 +1,4 @@
-use crate::models::{DynamicWordlistParams, WordlistRecord};
+use crate::models::{DynamicWordlistParams, WordlistConfig, WordlistRecord};
 use chrono::Utc;
 use std::collections::BTreeSet;
 use std::fs;
@@ -215,6 +215,35 @@ pub fn get_predefined_records() -> Vec<WordlistRecord> {
     records
 }
 
+/// Resolves all unique normalized paths from selected built-in wordlist IDs and custom paths.
+pub fn resolve_wordlist_paths(config: &WordlistConfig) -> Vec<String> {
+    let mut unique = BTreeSet::new();
+
+    if !config.selected_ids.is_empty() {
+        let predefined = get_predefined_records();
+        for selected_id in &config.selected_ids {
+            let trimmed_id = selected_id.trim();
+            if let Some(record) = predefined.iter().find(|r| r.id == trimmed_id) {
+                for p in &record.paths {
+                    let clean = p.trim();
+                    if !clean.is_empty() && !clean.starts_with('#') {
+                        unique.insert(format!("/{}", clean.trim_start_matches('/')));
+                    }
+                }
+            }
+        }
+    }
+
+    for p in &config.custom_paths {
+        let clean = p.trim();
+        if !clean.is_empty() && !clean.starts_with('#') {
+            unique.insert(format!("/{}", clean.trim_start_matches('/')));
+        }
+    }
+
+    unique.into_iter().collect()
+}
+
 /// Dynamically generates word lists based on user input parameters
 pub fn generate_dynamic_wordlist(params: &DynamicWordlistParams) -> Vec<String> {
     let mut results = BTreeSet::new();
@@ -382,5 +411,28 @@ mod tests {
         assert!(list
             .iter()
             .any(|p| p.ends_with(".json") || p.contains("api")));
+    }
+
+    #[test]
+    fn test_resolve_wordlist_paths_merges_selected_ids_and_custom_paths() {
+        let config = WordlistConfig {
+            selected_ids: vec!["api_documentation".to_string(), "unknown_id".to_string()],
+            custom_paths: vec![
+                "custom-secret".to_string(),
+                "/swagger.json".to_string(), // duplicate of api_documentation
+                "# comment".to_string(),
+                "   ".to_string(),
+            ],
+            active_preset: "custom".to_string(),
+        };
+
+        let resolved = resolve_wordlist_paths(&config);
+        assert!(resolved.contains(&"/swagger.json".to_string()));
+        assert!(resolved.contains(&"/graphql".to_string()));
+        assert!(resolved.contains(&"/custom-secret".to_string()));
+        assert!(!resolved.iter().any(|p| p.contains('#')));
+        // Ensure deduplicated
+        let swagger_count = resolved.iter().filter(|p| *p == "/swagger.json").count();
+        assert_eq!(swagger_count, 1);
     }
 }

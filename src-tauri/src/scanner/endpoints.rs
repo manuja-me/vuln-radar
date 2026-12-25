@@ -241,7 +241,7 @@ pub async fn audit_endpoints(
     report.exposed_paths_count = path_findings.len();
     findings.extend(path_findings);
 
-    // 3. Audit User-Configured Custom Wordlist Paths
+    // 3. Audit User-Configured & Selected Wordlist Paths Concurrently
     if let Some(custom) = custom_paths {
         let (scanned_count, custom_findings) =
             probe_custom_paths(client, base_url, &baseline, custom).await;

@@ -206,21 +206,20 @@ const SCENARIOS = [
     verifyLabels: [],
   },
   {
-    route: "/#settings (watchdog)",
-    slug: "settings-watchdog",
+    route: "/#settings (storage)",
+    slug: "settings-data",
     prepare: async (page) => {
       await page.getByRole("button", { name: /08\/SETTINGS/i }).click();
-      await page.getByRole("button", { name: /03\/WATCHDOG/i }).click();
+      await page.getByRole("button", { name: /02\/STORAGE & ABOUT/i }).click();
     },
     verifyLabels: [],
   },
   {
-    route: "/#settings (wordlists)",
-    slug: "settings-wordlists",
+    route: "/#settings (updates)",
+    slug: "settings-updates",
     prepare: async (page) => {
       await page.getByRole("button", { name: /08\/SETTINGS/i }).click();
-      await page.getByRole("button", { name: /04\/WORDLISTS/i }).click();
-      await page.getByRole("button", { name: /CUSTOM \(/i }).click();
+      await page.getByRole("button", { name: /03\/UPDATES/i }).click();
     },
     verifyLabels: [],
   },

@@ -9,10 +9,12 @@
   let {
     isOpen = false,
     report = null,
+    currentVersion = "1.5.2",
     onClose,
   }: {
     isOpen: boolean;
     report: ScanReport | null;
+    currentVersion?: string;
     onClose: () => void;
   } = $props();
 
@@ -104,7 +106,7 @@
               <span
                 class="px-1.5 py-0.5 text-[10px] font-mono bg-[var(--color-canvas)] print:bg-neutral-100 text-[var(--color-text-muted)] print:text-neutral-700 rounded-none border border-[var(--color-hairline)] print:border-neutral-300 uppercase tracking-widest"
               >
-                v0.9.0
+                v{currentVersion}
               </span>
             </div>
             <h1
